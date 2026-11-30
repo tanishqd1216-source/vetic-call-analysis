@@ -1,6 +1,6 @@
 # Extract Shared Runtime Module from agent_outbound.py / agent_inbound.py
 
-Status: **executed** — `agent_shared.py` exists and both agents use it. Verified with `tests/test_agent_snapshot.py` (prompts, tool schemas and speech settings byte-identical to commit `4337d5b4`). Verification steps 3 and 4 below (stress test and one real call each way) still need a machine with the API keys.
+Status: **executed** — `agent_shared.py` exists and both agents use it. Verified with `tests/test_agent_snapshot.py` (prompts, tool schemas and speech settings byte-identical to commit `87129e32`). Verification steps 3 and 4 below (stress test and one real call each way) still need a machine with the API keys.
 
 ## Context
 

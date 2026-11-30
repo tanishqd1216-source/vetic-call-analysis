@@ -420,7 +420,7 @@ practice.
    (`AgentDefinitionVersion`), and `tools/sync_agent_definitions.py` publishes the built-in ones.
 
 **How it was verified (no API keys were available in this session):**
-- `tests/golden/agent_snapshot.json` was generated from commit `4337d5b4` (before any of this). It
+- `tests/golden/agent_snapshot.json` was generated from commit `87129e32` (before any of this). It
   records the assembled system prompts for ten customer-record fixtures, every tool's schema and
   description in order, and the STT/TTS/LLM/VAD constructor arguments. `tests/test_agent_snapshot.py`
   asserts the new code reproduces it exactly. It does.

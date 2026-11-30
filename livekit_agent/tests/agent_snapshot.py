@@ -4,7 +4,7 @@ STT / TTS / LLM / VAD constructor arguments.
 
 It exists to prove a refactor changed nothing. `tests/golden/agent_snapshot.json`
 was generated from the code as it stood BEFORE the shared-runtime refactor
-(commit 4337d5b4), and tests/test_agent_snapshot.py asserts the current code
+(commit 87129e32), and tests/test_agent_snapshot.py asserts the current code
 still produces exactly the same snapshot.
 
     python tests/agent_snapshot.py                 # print the snapshot
