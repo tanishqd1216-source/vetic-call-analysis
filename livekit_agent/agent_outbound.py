@@ -48,6 +48,7 @@ except Exception as e:
     logging.getLogger(__name__).warning(f"noise_cancellation plugin unavailable, running without BVC: {e}")
 
 from vetic_live_db import get_user_context, owner_first_name
+import runtime_paths
 from event_reporter import fire_event
 from integrations_loader import load_mcp_servers
 
@@ -91,7 +92,7 @@ def setup_langsmith():
 # LiveKit emits separate metric events (EOU, LLM, TTS) per turn, correlated by
 # speech_id. We assemble them into one row and write the perceived response latency
 # (time from the caller stopping → Aarya starting to speak) to latency_logs.csv.
-LATENCY_CSV = os.environ.get("LATENCY_CSV_PATH") or r"C:\Users\hp\Documents\claude_WO_API\livekit_agent\logs\latency_logs_outbound.csv"
+LATENCY_CSV = runtime_paths.outbound_latency_csv()
 LATENCY_HEADER = ["Timestamp", "Call_ID", "Turn", "Speech_ID", "EOU_delay_s", "Transcription_delay_s",
                   "LLM_TTFT_s", "TTS_TTFB_s", "Response_latency_s",
                   "Input_Tokens", "Output_Tokens"]
@@ -113,6 +114,7 @@ def _write_latency_row(row) -> None:
                 os.replace(LATENCY_CSV, archive)
                 logger.info("archived prior latency log -> %s", archive)
         new = not os.path.exists(LATENCY_CSV)
+        runtime_paths.ensure_parent(LATENCY_CSV)
         with open(LATENCY_CSV, "a", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
             if new:
@@ -643,7 +645,7 @@ async def entrypoint(ctx: JobContext) -> None:
 
     # Read the .env file directly from disk to bypass any os.environ caching issues
     from dotenv import dotenv_values
-    env_path = os.path.join(os.path.dirname(__file__), ".env")
+    env_path = runtime_paths.env_file()
     live_config = dotenv_values(env_path)
     
     identifier = live_config.get("TEST_CALL_IDENTIFIER") or os.environ.get("TEST_CALL_IDENTIFIER", "352027")

@@ -29,4 +29,31 @@ jobs:
       - name: Compile every module
         run: python -m compileall -q -x 'archive/' .
       - name: Test
-        run: pytest tests/test_meridian_client.py -q
+        run: pytest tests/test_meridian_client.py tests/test_runtime_paths.py -q
+
+  # Builds the image exactly as committed and checks that every process in it
+  # can at least start: all imports resolve and the console answers.
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: docker build -t meridian-agent livekit_agent
+      - name: Both agent modules import
+        run: docker run --rm meridian-agent python -c "import agent_inbound, agent_outbound; print('ok')"
+      - name: Console starts and enforces its secret
+        run: |
+          set -eux
+          docker run -d --name webcall -p 8080:8080 \
+            -e WEBCALL_SHARED_SECRET=ci-secret \
+            -e LIVEKIT_URL=wss://example.invalid -e LIVEKIT_API_KEY=APIdummy \
+            -e LIVEKIT_API_SECRET=dummysecretdummysecretdummysecret12 \
+            meridian-agent
+          for i in $(seq 1 30); do curl -sf localhost:8080/healthz && break; sleep 2; done
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/healthz)" = 200
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/token)" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'x-webcall-secret: ci-secret' 'localhost:8080/token?agent=inbound')" = 200
+          test "$(curl -s -H 'x-webcall-secret: ci-secret' localhost:8080/api/agent/status | python3 -c 'import sys,json; print(json.load(sys.stdin)["managed"])')" = external
+      - name: Logs on failure
+        if: failure()
+        run: docker logs webcall || true

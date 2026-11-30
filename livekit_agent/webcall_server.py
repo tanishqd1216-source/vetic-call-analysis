@@ -10,6 +10,7 @@ Run:  python webcall_server.py   →  open http://localhost:8080
 """
 import asyncio
 import datetime
+import hmac
 import json
 import os
 import secrets
@@ -23,13 +24,44 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from livekit import api
 from livekit.protocol.agent_dispatch import RoomAgentDispatch
 from livekit.protocol.room import RoomConfiguration
+import runtime_paths
 import vetic_db
 import chromadb
 
 load_dotenv()
 app = FastAPI()
+
+# --- Deployment switches (all off by default, so a local run is unchanged) ---
+
+# When the agent workers run as their own long-lived processes (one container
+# each), this server must not spawn or kill them. /api/agent/* then only
+# records which agent the console asked for.
+AGENTS_MANAGED_EXTERNALLY = os.environ.get("AGENTS_MANAGED_EXTERNALLY", "").lower() in ("1", "true", "yes")
+
+# This server mints LiveKit tokens and edits agent settings with no login of
+# its own. Locally it binds to loopback, which is its only protection. When it
+# has to listen on a network, set WEBCALL_SHARED_SECRET: every request must
+# then carry it in the X-Webcall-Secret header. The Meridian frontend adds that
+# header after checking the user's session, so the console is only reachable
+# through a logged-in dashboard.
+SHARED_SECRET = os.environ.get("WEBCALL_SHARED_SECRET", "")
+
+
+@app.middleware("http")
+async def require_shared_secret(request: Request, call_next):
+    if SHARED_SECRET and request.url.path != "/healthz":
+        supplied = request.headers.get("x-webcall-secret", "")
+        if not hmac.compare_digest(supplied.encode(), SHARED_SECRET.encode()):
+            return JSONResponse({"error": "unauthenticated"}, status_code=401)
+    return await call_next(request)
+
+
+@app.get("/healthz")
+async def healthz():
+    return JSONResponse({"ok": True})
+
 HERE = os.path.dirname(os.path.abspath(__file__))
-ENV_PATH = os.path.join(HERE, ".env")
+ENV_PATH = runtime_paths.env_file()
 
 # Global to hold the agent subprocess, and which mode it's running as (dynamic /
 # scripted / inbound). agent_outbound.py and agent_inbound.py now register under
@@ -40,7 +72,7 @@ agent_process = None
 agent_mode = None
 
 # Where browser call recordings are saved (both sides mixed, named by timestamp).
-REC_DIR = os.environ.get("RECORDINGS_DIR", r"C:\Users\hp\Documents\recordings\_Unknown")
+REC_DIR = runtime_paths.recordings_dir()
 
 
 def _ffmpeg_exe():
@@ -117,7 +149,7 @@ async def inbound():
 
 
 @app.get("/token")
-async def token():
+async def token(agent: str | None = None):
     """Mint a token for a brand-new room so each call gets a fresh agent session.
 
     agent_outbound.py and agent_inbound.py now register under distinct
@@ -127,7 +159,10 @@ async def token():
     """
     room = "web-call-" + secrets.token_hex(4)
     grant = api.VideoGrants(room_join=True, room=room, can_publish=True, can_subscribe=True)
-    dispatch_agent_name = "vetic_inbound" if agent_mode == "inbound" else "vetic_outbound"
+    # Each console names the agent it wants (?agent=inbound|outbound). Without
+    # that, fall back to whichever agent /api/agent/start last selected.
+    wanted = agent if agent in ("inbound", "outbound") else agent_mode
+    dispatch_agent_name = "vetic_inbound" if wanted == "inbound" else "vetic_outbound"
     room_config = RoomConfiguration(agents=[RoomAgentDispatch(agent_name=dispatch_agent_name)])
     at = (
         api.AccessToken(os.environ["LIVEKIT_API_KEY"], os.environ["LIVEKIT_API_SECRET"])
@@ -160,6 +195,8 @@ def _stop_agent_process():
 @app.get("/api/agent/status")
 async def get_agent_status():
     global agent_process, agent_mode
+    if AGENTS_MANAGED_EXTERNALLY:
+        return JSONResponse({"status": "running", "mode": agent_mode, "managed": "external"})
     if agent_process is None:
         return JSONResponse({"status": "stopped", "mode": None})
 
@@ -182,6 +219,15 @@ async def start_agent(request: Request):
     except Exception:
         body = {}
     mode = body.get("mode", "dynamic")
+
+    if AGENTS_MANAGED_EXTERNALLY:
+        if mode == "scripted":
+            return JSONResponse(
+                {"status": "error", "message": "The scripted agent is not available in this deployment"},
+                status_code=400,
+            )
+        agent_mode = mode
+        return JSONResponse({"status": "running", "mode": mode, "message": "Agents run as separate services"})
 
     if agent_process is not None and agent_process.poll() is None:
         if agent_mode == mode:
@@ -224,6 +270,8 @@ async def start_agent(request: Request):
 
 @app.post("/api/agent/stop")
 async def stop_agent():
+    if AGENTS_MANAGED_EXTERNALLY:
+        return JSONResponse({"status": "running", "message": "Agents run as separate services and are not stopped from here"})
     if agent_process is None or agent_process.poll() is not None:
         _stop_agent_process()
         return JSONResponse({"status": "stopped", "message": "Agent is already stopped"})
@@ -285,7 +333,7 @@ async def update_config(request: Request):
 # One-way telemetry file written by agent_inbound.py (see DASHBOARD_STATE_PATH /
 # _write_dashboard_state there) — this endpoint just reads it back for the browser.
 # Never written to from here, so the dashboard has no path back into the agent.
-INBOUND_STATE_PATH = os.path.join(HERE, "dashboard_state.json")
+INBOUND_STATE_PATH = runtime_paths.dashboard_state()
 _IDLE_STATE = {
     "active": False, "identified": False, "phase": "Idle",
     "category": "", "resolution": "",
@@ -462,4 +510,10 @@ async def get_db_stats():
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app, host="127.0.0.1", port=8080)
+    host = os.environ.get("WEBCALL_HOST", "127.0.0.1")
+    if host != "127.0.0.1" and not SHARED_SECRET:
+        print(
+            "[webcall] WARNING: listening on a network interface without WEBCALL_SHARED_SECRET. "
+            "Anyone who can reach this port can place calls and change agent settings."
+        )
+    uvicorn.run(app, host=host, port=int(os.environ.get("WEBCALL_PORT", "8080")))

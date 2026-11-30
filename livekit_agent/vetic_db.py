@@ -6,11 +6,14 @@ import re
 import pandas as pd
 import sqlite3
 
-DB_PATH = os.environ.get(
-    "TICKET_DB_PATH", r"C:\Users\hp\Documents\sample data\vetic_data.db"
-)
+import runtime_paths
+
+DB_PATH = runtime_paths.ticket_db()
 
 try:
+    # sqlite3.connect() silently creates an empty file for a missing path.
+    if not os.path.exists(DB_PATH):
+        raise FileNotFoundError("file does not exist")
     conn = sqlite3.connect(DB_PATH)
     TICKET_DB = pd.read_sql("SELECT * FROM ticket_summary", conn)
     conn.close()

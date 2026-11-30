@@ -1698,7 +1698,7 @@
       recChunks = []; recStopped = false; recTs = nowStamp();
 
       try {
-        const res = await fetch("/token");
+        const res = await fetch("/token?agent=outbound");
         const { token, url } = await res.json();
 
         room = new LK.Room({ adaptiveStream: true, dynacast: true });

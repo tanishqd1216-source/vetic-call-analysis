@@ -99,12 +99,27 @@ This connects your agent to your LiveKit Cloud project.
 3. Allow microphone access.
 4. The agent will greet you. (Use headphones for the best audio experience).
 
+### Running in containers
+`Dockerfile` builds one image for all three processes: the calling console (`python webcall_server.py`, the default command) and the two workers (`python agent_inbound.py start`, `python agent_outbound.py start`). The compose file that runs them alongside the dashboard lives in the [dashboard repo](https://github.com/tanishqd1216-source/ai-call-agent-master#running-everything-in-containers):
+
+```bash
+docker compose --profile agent up --build -d
+```
+
+Three things differ from a local run:
+
+- **The agents run permanently** as their own services, so `AGENTS_MANAGED_EXTERNALLY=true` and the console's start/stop buttons no longer spawn or kill them. Each console asks for its agent explicitly (`/token?agent=inbound|outbound`).
+- **The console requires `WEBCALL_SHARED_SECRET`** on every request. It is not published on a host port; the Meridian frontend forwards requests to it after checking the user's login.
+- **Shared files live on a volume** mounted at `/data`: the settings file the console edits, the inbound agent's live state, latency logs and recordings (see `runtime_paths.py`).
+
+The customer ticket database is not in the image. Mount it and set `TICKET_DB_PATH`, or set `VETIC_MONGO_URI`; without either, calls run with no customer record.
+
 ### Unit tests
 ```bat
 pip install pytest
-pytest tests/test_meridian_client.py
+pytest tests/test_meridian_client.py tests/test_runtime_paths.py
 ```
-Covers the dashboard client code only (no network, no API keys). CI runs these plus a compile check of every module on each push.
+Covers the dashboard client code and path resolution only (no network, no API keys). CI runs these plus a compile check of every module on each push.
 
 ## 6. Evaluation
 

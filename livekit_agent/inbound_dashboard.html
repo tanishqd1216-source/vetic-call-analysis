@@ -409,7 +409,7 @@ startBtn.onclick = async () => {
   startBtn.disabled = true;
   callStatusText.textContent = "Connecting…";
   try {
-    const res = await fetch("/token");
+    const res = await fetch("/token?agent=inbound");
     const { token, url } = await res.json();
 
     room = new LK.Room({ adaptiveStream: true, dynacast: true });
