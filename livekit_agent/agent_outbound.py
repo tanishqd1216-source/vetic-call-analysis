@@ -49,6 +49,7 @@ except Exception as e:
 
 from vetic_live_db import get_user_context, owner_first_name
 from event_reporter import fire_event
+from integrations_loader import load_mcp_servers
 
 load_dotenv(override=True)
 load_dotenv("../.env", override=True)
@@ -708,6 +709,10 @@ async def entrypoint(ctx: JobContext) -> None:
     #    layer instead (SARVAM_INTERRUPT_MIN_SPEECH_FRAMES), not by delaying the pause
     #    itself. min_duration stays explicit at the framework default (0.5s) for
     #    documentation, not because it changed.
+    # CRM/MCP connections this company enabled on the Meridian dashboard. The list
+    # is empty unless MERIDIAN_API_KEY is set and connections exist; when it is
+    # empty the session is built exactly as it was before this was added.
+    mcp_servers = await load_mcp_servers()
     session = AgentSession(
         turn_handling={
             "turn_detection": inference.TurnDetector(unlikely_threshold={"en": 0.40}),
@@ -715,6 +720,7 @@ async def entrypoint(ctx: JobContext) -> None:
             "endpointing": {"max_delay": 1.5},
             "interruption": {"min_duration": 0.5, "min_words": 0},
         },
+        **({"mcp_servers": mcp_servers} if mcp_servers else {}),
     )
     vetic_agent = VeticAgent(build_instructions(user_context, name), greeting, name)
     # call_id = this room's name, so every logged row can be traced back to this

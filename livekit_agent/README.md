@@ -57,8 +57,17 @@ Fields injected into the prompt include: `owner`, `pet`, `service`, `date`, `cli
 | `SARVAM_API_KEY` | Powers both STT and TTS |
 | `OPENAI_API_KEY` | Powers the LLM (`gpt-4o-mini`, hardcoded — no model-selection env var) |
 | `HEADROOM_PROXY_URL` | Optional — routes LLM calls through a local Headroom proxy for prompt compression |
+| `MERIDIAN_API_URL`, `MERIDIAN_API_KEY` | Optional — the Meridian dashboard backend and this company's API key (see below) |
 
 *(Note: Deepgram is no longer used, as Sarvam handles STT natively).*
+
+### Dashboard connection (`event_reporter.py`, `integrations_loader.py`)
+Both agents talk to the [Meridian dashboard](https://github.com/tanishqd1216-source/ai-call-agent-master) backend, authenticated with a per-company API key (`MERIDIAN_API_KEY`, created on the dashboard's Integrations page):
+
+- **Out:** `event_reporter.py` posts `call_started` / `turn` / `phase_change` / `call_ended` events, which become the dashboard's call history.
+- **In:** at the start of each call `integrations_loader.py` fetches the CRM/MCP connections an admin enabled for that company and attaches them to the session as MCP servers, so the LLM can call their tools. With no connections configured the session is built exactly as it was before.
+
+Both are best-effort: no key, a rejected key or an unreachable backend is logged once and the call carries on. Note that enabling a connection adds tools to a prompt that has only been evaluated without them, so re-run the eval harness (section 6) before relying on one in production.
 
 ## 5. Setup & Execution
 
@@ -89,6 +98,13 @@ This connects your agent to your LiveKit Cloud project.
 2. Connect it to your LiveKit Cloud project.
 3. Allow microphone access.
 4. The agent will greet you. (Use headphones for the best audio experience).
+
+### Unit tests
+```bat
+pip install pytest
+pytest tests/test_meridian_client.py
+```
+Covers the dashboard client code only (no network, no API keys). CI runs these plus a compile check of every module on each push.
 
 ## 6. Evaluation
 
