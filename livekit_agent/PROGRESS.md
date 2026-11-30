@@ -403,3 +403,49 @@ by also listening for `ctx.room.on("participant_disconnected")` directly for a s
 left" signal, if the dashboard needs closer-to-real-time status. Not done here — didn't want to
 touch the room-event surface without a clearer signal that the lag actually bothers anyone in
 practice.
+
+---
+
+## 2026-12-01 — Session: one config-driven runtime replaces the two agent programs
+
+**What changed (two commits on `claude/stoic-noether-0urvkd`):**
+
+1. `agent_shared.py` — the shared-module extraction from `SHARED_MODULE_REFACTOR_PLAN.md`, done as
+   planned: latency logging, metrics handler, STT/TTS/LLM/VAD builders, knowledge-base search, room
+   teardown, and the ten prompt rules both agents share word for word.
+2. `agent_definition.py` + `agent_runtime.py` + `definition_loader.py` — an agent is now an
+   `AgentDefinition`; one runtime runs any of them. `agent_outbound.py` / `agent_inbound.py` shrank
+   from ~950 lines each to their prompts plus a definition. `agent_worker.py` is a single worker
+   that runs whichever agent the job names. The dashboard backend stores versioned definitions
+   (`AgentDefinitionVersion`), and `tools/sync_agent_definitions.py` publishes the built-in ones.
+
+**How it was verified (no API keys were available in this session):**
+- `tests/golden/agent_snapshot.json` was generated from commit `4337d5b4` (before any of this). It
+  records the assembled system prompts for ten customer-record fixtures, every tool's schema and
+  description in order, and the STT/TTS/LLM/VAD constructor arguments. `tests/test_agent_snapshot.py`
+  asserts the new code reproduces it exactly. It does.
+- `tests/test_agent_runtime.py` drives a whole call setup through the runtime against a fake
+  LiveKit session, and checks the order of side effects when a call ends for both agents.
+- End to end against a real backend + Postgres: both definitions published, re-publishing was a
+  no-op, the loader fetched them back identical, and the hash computed in Python matched the one
+  computed by the backend.
+
+**NOT verified — needs a machine with the OpenAI / Sarvam / LiveKit keys:**
+- The eval harness. Prompts are byte-identical, so scores should not move, but that is an
+  inference, not a measurement. Run `tests/eval/run_eval.py` for both directions.
+- One real call in each direction (`webcall_server.py` + `agent_outbound.py dev`, then inbound).
+  Things only a real call exercises: the silence watcher, the greeting timing, and LiveKit starting
+  the job process with the new entrypoints.
+- `agent_worker.py` and the `{"customer": ...}` job metadata have never run against LiveKit.
+
+**One intended change in what is sent to the dashboard:** `call_started` payloads gained an
+`agentDefinition` object (key, source, version, sha256). Inbound's payload used to be `{}`.
+
+**Left alone on purpose:** the broken `tests/run_stress_test.py` import, the web console's dispatch
+(still the two fixed workers), and the logger names (`vetic-agent`, `vetic-agent-inbound`).
+`tests/test_runtime_paths.py::test_defaults_off_windows_stay_inside_the_project` fails on Windows
+checkouts that live on `C:`; it did before this work and passes on Linux/CI.
+
+**Next steps:** run the two checks above; then either switch the web console to `agent_worker.py`,
+or start on the Agent Studio UI (create/edit/roll back definitions in the dashboard) — the API it
+needs already exists.

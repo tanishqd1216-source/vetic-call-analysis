@@ -12,32 +12,14 @@ control-tag state machine ([NEXT_STAGE]/[END_CALL]) is replaced by one consolida
 prompt + an `end_call` function tool.
 """
 import logging
-import os
-import asyncio
-import chromadb
 
+import chromadb  # noqa: F401  imported while the job process prewarms, not during a call
 from dotenv import load_dotenv
-from livekit import api
-from livekit.agents import (
-    JobContext,
-    MetricsCollectedEvent,
-    RoomInputOptions,
-    RunContext,
-    WorkerOptions,
-    cli,
-    function_tool,
-    get_job_context,
-    metrics,
-)
-from livekit.agents import inference
-from livekit.agents.voice import Agent, AgentSession
-from livekit.agents.llm import ChatMessage
-from livekit.plugins import openai, sarvam, silero
-from livekit.agents.telemetry import set_tracer_provider
-from opentelemetry.sdk.trace import TracerProvider
+from livekit.agents import JobContext, WorkerOptions, cli
+from livekit.plugins import openai, sarvam, silero  # noqa: F401  plugins must register at import
 
 try:
-    from livekit.plugins import noise_cancellation
+    from livekit.plugins import noise_cancellation  # noqa: F401
 except Exception as e:
     # On some Windows dev machines the plugin's native DLL is blocked by an
     # Application Control policy (WinError 4551) at import time. Degrade to no
@@ -45,29 +27,28 @@ except Exception as e:
     noise_cancellation = None
     logging.getLogger(__name__).warning(f"noise_cancellation plugin unavailable, running without BVC: {e}")
 
-from vetic_live_db import get_user_context, owner_first_name
-import runtime_paths
-from event_reporter import fire_event
-from integrations_loader import load_mcp_servers
+from vetic_live_db import get_user_context, owner_first_name  # noqa: F401  loads the customer data source
+import agent_runtime
+from agent_definition import (
+    AgentDefinition,
+    Goodbye,
+    Greeting,
+    Prompt,
+    SpeechToText,
+    TurnTaking,
+    assemble_prompt,
+)
 from agent_shared import (
     ANTI_GASLIGHTING_RULE,
     CHURN_THREAT_RULE,
     EMPATHY_RULE,
     HARD_RULES_INTRO,
     INTERRUPTION_HANDLING_RULE,
-    LATENCY_HEADER,
     NO_ETA_RULE,
     PERSONA_OPENING_LINE,
     PREMATURE_END_RULE,
     SECURITY_RULE,
     TONE_PARAGRAPH,
-    build_llm,
-    build_stt,
-    build_tts,
-    build_vad,
-    delete_livekit_room,
-    make_metrics_handler,
-    search_knowledge_base_impl,
     setup_langsmith,
 )
 
@@ -75,16 +56,6 @@ load_dotenv(override=True)
 load_dotenv("../.env", override=True)
 logger = logging.getLogger("vetic-agent")
 logger.setLevel(logging.INFO)
-
-# Keep strong references to background tasks to prevent garbage collection
-background_tasks = set()
-
-
-# ── Per-turn latency logging ──────────────────────────────────────────────────
-# LiveKit emits separate metric events (EOU, LLM, TTS) per turn, correlated by
-# speech_id. We assemble them into one row and write the perceived response latency
-# (time from the caller stopping → Aarya starting to speak) to latency_logs.csv.
-LATENCY_CSV = runtime_paths.outbound_latency_csv()
 
 # Persona + hard rules (ported from the Twilio server's BASE_RULES).
 BASE_RULES = (
@@ -332,431 +303,43 @@ CRITICAL PACING RULE: NEVER combine two steps into one response. Do NOT ask two 
 """
 
 
-
-
-import re as _re
+# Everything else that makes this agent what it is. agent_runtime.py runs it.
+DEFINITION = AgentDefinition(
+    key="vetic_outbound",
+    name="Vetic outbound service recovery",
+    direction="outbound",
+    # Vetic already knows who it is calling and why, so the customer record is
+    # loaded before the call and is in the prompt from the first word.
+    customer_context="preloaded",
+    prompt=Prompt(base_rules=BASE_RULES, call_flow=CALL_FLOW, assembler="vetic_service_recovery"),
+    greeting=Greeting(
+        named="Good morning, am I speaking with {name}? This is Aarya calling from Vetic.",
+        anonymous="Good morning, this is Aarya calling from Vetic. May I confirm who I'm speaking with?",
+    ),
+    # The goodbyes imply a callback, since Vetic placed this call.
+    goodbye=Goodbye(
+        normal="Thank you. Take care, and we'll be in touch shortly. Goodbye.",
+        normal_named="Thank you, {name}. Take care, and we'll be in touch shortly. Goodbye.",
+        silence="I'm sorry, I did not hear anything from you. I will call you back after some time. Thank you, Goodbye.",
+        silence_named="I'm sorry, I did not hear anything from you, {name}. I will call you back after some time. Thank you, Goodbye.",
+    ),
+    stt=SpeechToText(
+        prompt="yes, no, okay, sorry, Vetic pet care, grooming appointment, veterinary clinic, OPD consultation, doctor, pet, dog, cat, refund, feedback, reschedule",
+    ),
+    # Tuned for speed on outbound calls; see agent_runtime.turn_handling_spec.
+    turn_taking=TurnTaking(endpointing_max_delay=1.5, turn_detector_unlikely_threshold={"en": 0.40}),
+    tools=("end_call", "search_knowledge_base"),
+)
 
 
 def build_instructions(user_context: str, owner_name: str) -> str:
-    app_type = "appointment"
-    team_name = "grooming/clinic team"
-    
-    for line in (user_context or "").split("\n"):
-        if line.startswith("- Last service / appointment type:"):
-            app_type = line.split(":", 1)[1].strip()
-            break
-            
-    # Normalize app_type for friendly flow
-    friendly_type = app_type
-    if "grooming" in app_type.lower():
-        friendly_type = "grooming appointment"
-        team_name = "grooming team"
-    elif "opd" in app_type.lower() or "consultation" in app_type.lower():
-        friendly_type = "OPD appointment"
-        team_name = "clinic team"
-    else:
-        friendly_type = f"{app_type} appointment"
-        team_name = "clinic team"
-
-    # Parse Pet Name for dynamic injection
-    pet_name = "your pet"
-    for line in (user_context or "").split("\n"):
-        if line.startswith("- Pet name:"):
-            parsed_name = line.split(":", 1)[1].strip()
-            if parsed_name and parsed_name.lower() != "nan":
-                pet_name = parsed_name
-            break
-
-    # Replace hardcoded placeholders in BASE_RULES and CALL_FLOW dynamically
-    rules = BASE_RULES.replace("grooming appointment", friendly_type)
-    rules = rules.replace("{name}", owner_name)
-    
-    flow = CALL_FLOW.replace("grooming feedback", f"{friendly_type} feedback")
-    flow = flow.replace("grooming/clinic team", team_name)
-    flow = flow.replace("[Pet Name]", pet_name)
-    flow = flow.replace("{name}", owner_name)
-    
-    parts = [rules]
-    if user_context:
-        parts.append(user_context)
-    parts.append(flow)
-    return "\n\n".join(parts)
-
-
-class VeticAgent(Agent):
-    silence_end: bool = False  # Set to True when call ends due to user silence/no response
-    call_ended_reported: bool = False  # Guards the shutdown-callback fallback below from
-    # double-firing call_ended when end_call/silence_watcher already reported it themselves.
-
-    def __init__(self, instructions: str, greeting: str, owner_name: str = "") -> None:
-        super().__init__(
-            vad=build_vad(),
-            allow_interruptions=True,
-            min_consecutive_speech_delay=0.1,
-            instructions=instructions,
-            stt=build_stt(
-                prompt="yes, no, okay, sorry, Vetic pet care, grooming appointment, veterinary clinic, OPD consultation, doctor, pet, dog, cat, refund, feedback, reschedule",
-            ),
-            llm=build_llm(),
-            tts=build_tts(),
-        )
-        self._greeting = greeting
-        self._owner_name = owner_name
-        
-        # Initialize knowledge base for dynamic tool search
-        db_path = os.path.join(os.path.dirname(__file__), "knowledge_db")
-        try:
-            self._chroma_client = chromadb.PersistentClient(path=db_path)
-            self._db_collection = self._chroma_client.get_collection("vetic_knowledge")
-        except Exception as e:
-            logger.warning(f"Failed to connect to ChromaDB: {e}")
-            self._db_collection = None
-
-    async def on_enter(self) -> None:
-        pass  # We will manually trigger greeting in entrypoint
-
-
-
-
-
-
-    @function_tool
-    async def search_knowledge_base(self, query: str) -> str:
-        """Search the company knowledge base for policies, pricing, and services (e.g. grooming, OPD, vaccinations). Call this BEFORE saying you don't know the answer."""
-        return search_knowledge_base_impl(self._db_collection, query, logger)
-
-    @function_tool
-    async def end_call(self, ctx: RunContext) -> None:
-        """You MUST call this tool to hang up and disconnect the call when the conversation is finished. Do NOT output a goodbye message in your text, just call this tool. The tool itself will say the final goodbye to the user and then disconnect."""
-        logger.info("end_call tool invoked — speaking goodbye, then closing")
-        if self.silence_end:
-            # Called because the user did not respond — use the no-response goodbye
-            bye = (
-                f"I'm sorry, I did not hear anything from you, {self._owner_name}. I will call you back after some time. Thank you, Goodbye."
-                if self._owner_name
-                else "I'm sorry, I did not hear anything from you. I will call you back after some time. Thank you, Goodbye."
-            )
-        else:
-            # Normal end — user explicitly ended the call
-            bye = (
-                f"Thank you, {self._owner_name}. Take care, and we'll be in touch shortly. Goodbye."
-                if self._owner_name
-                else "Thank you. Take care, and we'll be in touch shortly. Goodbye."
-            )
-        try:
-            # Speak the goodbye and WAIT until it has fully finished playing (not just
-            # started) before hanging up — otherwise deleting the room clips it.
-            handle = ctx.session.say(bye, allow_interruptions=False)
-            await handle.wait_for_playout()
-        except Exception as e:
-            logger.warning("goodbye playback failed: %s", e)
-        # End the call for everyone — this also disconnects the browser caller, which is
-        # what flips the page UI to "ended" and stops/uploads the recording. Deleting the
-        # room tears the session down cleanly, so we do NOT call session.aclose() (that was
-        # what triggered the "speech not done in time" cancellation during teardown).
-        try:
-            room_name = get_job_context().room.name
-            await delete_livekit_room(room_name)
-            logger.info("deleted room %s to end the call for the caller", room_name)
-            self.call_ended_reported = True
-            fire_event(room_name, "outbound", "call_ended", {
-                "owner": self._owner_name,
-                "reason": "silence_timeout" if self.silence_end else "normal",
-            })
-        except Exception as e:
-            logger.warning("delete_room failed: %s", e)
+    """The system prompt for one call. Reads BASE_RULES and CALL_FLOW when it is
+    called, so the eval harness can swap them to test a variant."""
+    return assemble_prompt(DEFINITION.prompt.assembler, BASE_RULES, CALL_FLOW, user_context, owner_name)
 
 
 async def entrypoint(ctx: JobContext) -> None:
-    await ctx.connect()
-
-    # Read the .env file directly from disk to bypass any os.environ caching issues
-    from dotenv import dotenv_values
-    env_path = runtime_paths.env_file()
-    live_config = dotenv_values(env_path)
-    
-    identifier = live_config.get("TEST_CALL_IDENTIFIER") or os.environ.get("TEST_CALL_IDENTIFIER", "352027")
-    user_context = get_user_context(identifier)
-    name = owner_first_name(user_context)
-    
-    logger.info(f"--- STARTING CALL FOR USER ID: {identifier}, NAME: {name} ---")
-    fire_event(ctx.room.name, "outbound", "call_started", {
-        "owner": name,
-        # Raw context blob, not yet parsed into structured fields here (unlike
-        # agent_inbound.py's _parse_context_fields) — kept for the audit-trail
-        # payload; doesn't map onto a Call column.
-        "rawUserContext": user_context,
-    })
-
-    greeting = (
-        f"Good morning, am I speaking with {name}? This is Aarya calling from Vetic."
-        if name
-        else "Good morning, this is Aarya calling from Vetic. May I confirm who I'm speaking with?"
-    )
-
-    # Use Silero VAD for faster, more accurate endpointing
-    # NOTE: this used to pass turn_detection=silero.VAD.load(...) here. That param is
-    # deprecated in livekit-agents 1.6.5, and a raw VAD object is NOT a valid value for
-    # it: the framework duck-types it as a semantic turn-detector, calls .stream() on it,
-    # then calls .push_audio() on the resulting VADStream -- which has no such method.
-    # That raised AttributeError on the very FIRST caller audio frame, inside
-    # _forward_audio_task, permanently killing audio forwarding to STT for the rest of
-    # the call ("no transcription ever, no matter how long I speak"). VeticAgent already
-    # configures the real VAD correctly via Agent(vad=silero.VAD.load(...)) below; leaving
-    # turn_detection unset here lets AgentSession fall back to its supported default.
-    # Latency tuning (measured against real calls in latency_logs.csv):
-    #  - preemptive_tts=True: TTS was only ever started AFTER the user's turn was
-    #    confirmed, even though preemptive LLM generation (on by default) already lets
-    #    the LLM start before that. This lets the TTS's ~0.5s time-to-first-byte also
-    #    overlap the end-of-utterance wait instead of always paying it serially after.
-    #  - endpointing max_delay=1.5 (down from the streaming-turn-detector default of
-    #    2.5s): turns where the model wasn't confident the caller had finished were
-    #    riding the full 2.5s ceiling. 1.5s trades a bit more interruption risk for
-    #    speed -- adjust this first if callers start getting cut off mid-sentence.
-    #  - turn_detection=inference.TurnDetector(unlikely_threshold={"en": 0.40}): the
-    #    endpointing delay is BINARY, not a gradient (see audio_recognition.py
-    #    _bounce_eou_task) -- confident turns get min_delay (0.3s), anything the model
-    #    isn't confident about jumps straight to max_delay above. The stock English
-    #    threshold is 0.56, and in practice almost every real turn in our logs was
-    #    landing just under that (probability < 0.56), meaning nearly EVERY turn was
-    #    hitting the slow path, not just occasional ambiguous ones. Lowering the bar
-    #    to 0.40 lets more of our callers' actual speech patterns count as "confidently
-    #    done" and skip straight to the fast path. Raise this back toward 0.56 if the
-    #    agent starts responding while callers are still mid-sentence.
-    #  - interruption={"min_words": 0}: min_words>0 gates _interrupt_by_audio_activity
-    #    itself (turn.py) -- i.e. it blocks the agent from even PAUSING until Sarvam's
-    #    STT has already produced a real word. That serializes VAD sustain time +
-    #    Sarvam's own interrupt_min_speech_frames gate + the STT round-trip, ALL before
-    #    any pause happens -- measured on a real call at ~1.9s from the caller starting
-    #    to talk to the agent actually stopping, then ~4.3s total before it resumed
-    #    talking. That's a regression from the old pure-VAD pause (~0.5s). Went back to
-    #    0 (framework default): the agent now pauses fast on VAD alone again, same as
-    #    before any of this tuning, and relies on resume_false_interruption (default
-    #    True, false_interruption_timeout default 2.0s -- already confirmed firing
-    #    correctly on a real call, see agent_false_interruption logs) to silently
-    #    resume if no real words follow. Noise/echo defense now lives at the Sarvam
-    #    layer instead (SARVAM_INTERRUPT_MIN_SPEECH_FRAMES), not by delaying the pause
-    #    itself. min_duration stays explicit at the framework default (0.5s) for
-    #    documentation, not because it changed.
-    # CRM/MCP connections this company enabled on the Meridian dashboard. The list
-    # is empty unless MERIDIAN_API_KEY is set and connections exist; when it is
-    # empty the session is built exactly as it was before this was added.
-    mcp_servers = await load_mcp_servers()
-    session = AgentSession(
-        turn_handling={
-            "turn_detection": inference.TurnDetector(unlikely_threshold={"en": 0.40}),
-            "preemptive_generation": {"preemptive_tts": True},
-            "endpointing": {"max_delay": 1.5},
-            "interruption": {"min_duration": 0.5, "min_words": 0},
-        },
-        **({"mcp_servers": mcp_servers} if mcp_servers else {}),
-    )
-    vetic_agent = VeticAgent(build_instructions(user_context, name), greeting, name)
-    # call_id = this room's name, so every logged row can be traced back to this
-    # specific call and its turns read in order via the Turn column.
-    session.on("metrics_collected", make_metrics_handler(ctx.room.name, "outbound", LATENCY_CSV, LATENCY_HEADER, logger))
-
-    # Fallback for the one hangup path neither end_call nor the silence watcher
-    # covers: the CALLER disconnecting first (e.g. closing the browser tab).
-    # Both of those already set vetic_agent.call_ended_reported themselves, so
-    # this only fires call_ended when nothing else already did — verified
-    # against a real caller-initiated hangup, which previously left the row
-    # stuck at status "in_progress" forever with no endedAt.
-    async def _report_call_ended_fallback() -> None:
-        if vetic_agent.call_ended_reported:
-            return
-        vetic_agent.call_ended_reported = True
-        fire_event(ctx.room.name, "outbound", "call_ended", {
-            "owner": name,
-            "reason": "caller_disconnected",
-        })
-
-    ctx.add_shutdown_callback(_report_call_ended_fallback)
-
-    # --- Silence Timeout Watcher ---
-    last_activity_time = asyncio.get_event_loop().time()
-    last_user_spoke_time = asyncio.get_event_loop().time()
-    is_agent_speaking = False
-    is_user_speaking = False
-    continuous_nudges = 0
-
-    @session.on("user_state_changed")
-    def on_user_state_changed(event):
-        nonlocal last_activity_time, last_user_spoke_time, is_user_speaking, continuous_nudges
-        state_str = str(getattr(event, "new_state", event)).lower()
-        if "speaking" in state_str:
-            is_user_speaking = True
-            last_user_spoke_time = asyncio.get_event_loop().time()
-            continuous_nudges = 0
-        else:
-            is_user_speaking = False
-        last_activity_time = asyncio.get_event_loop().time()
-        logger.info(f"User state changed: {state_str}")
-
-    @session.on("agent_state_changed")
-    def on_agent_state_changed(event):
-        nonlocal last_activity_time, is_agent_speaking, continuous_nudges
-        state_str = str(getattr(event, "new_state", event)).lower()
-        if "speaking" in state_str:
-            is_agent_speaking = True
-            # Intentionally NOT resetting continuous_nudges here, so that nudges don't reset their own counter!
-        else:
-            is_agent_speaking = False
-        last_activity_time = asyncio.get_event_loop().time()
-        logger.info(f"Agent state changed: {state_str}")
-
-    # Log what Aarya actually says each turn -- nothing previously recorded the
-    # agent's own text anywhere (only speaking/listening state), so a script-adherence
-    # question ("why didn't it do Step 1A") was unanswerable from logs alone.
-    @session.on("conversation_item_added")
-    def on_conversation_item_added(event):
-        item = event.item
-        role = getattr(item, "role", None)
-        text = getattr(item, "text_content", None)
-        if role and text:
-            logger.info(f"[transcript] {role}: {text!r}")
-
-    # Temporary diagnostics for the "agent doesn't stop talking on interruption"
-    # report: log every interim/final transcript (so we can see whether STT is
-    # producing words while the agent is mid-speech) and every false-interruption
-    # resume decision (so we can see whether the framework is even attempting to
-    # pause/interrupt at all, vs. attempting it and then resuming).
-    @session.on("user_input_transcribed")
-    def on_user_input_transcribed(event):
-        logger.info(
-            f"[interrupt-debug] transcript={event.transcript!r} is_final={event.is_final} "
-            f"agent_speaking={is_agent_speaking}"
-        )
-
-    @session.on("agent_false_interruption")
-    def on_agent_false_interruption(event):
-        logger.info(f"[interrupt-debug] agent_false_interruption resumed={event.resumed}")
-
-    # NOTE: a hand-rolled "wait 2s after an interruption, and if no words came through,
-    # assume it was noise and stay silent" watcher used to live here (on speech_created).
-    # It duplicated, and raced against, the framework's own resume_false_interruption /
-    # false_interruption_timeout mechanism (turn.py) -- which already pauses (not fully
-    # cuts) the agent's speech on a VAD blip and, if nothing real follows within
-    # false_interruption_timeout (2.0s default), RESUMES the same speech from where it
-    # paused. That's strictly better than this file's old behavior of going silent and
-    # losing the rest of the sentence. Combined with interruption.min_words=1 above
-    # (which stops most noise blips from even registering as an interruption attempt),
-    # the custom watcher no longer added anything the framework doesn't already do, so
-    # it was removed rather than kept as an uncoordinated second opinion.
-
-    async def silence_watcher():
-        nonlocal last_activity_time, is_user_speaking, is_agent_speaking, continuous_nudges
-        logger.info("Silence watcher started")
-        # Loop as long as the room remains connected
-        try:
-            while True:
-                state = ctx.room.connection_state
-                state_str = getattr(state, "name", str(state))
-                if "DISCONNECTED" in state_str or state == 3:
-                    break
-                
-                await asyncio.sleep(1)
-                now = asyncio.get_event_loop().time()
-                # If flags are stuck for more than 40s, force reset them
-                if is_user_speaking and now - last_activity_time > 40.0:
-                    is_user_speaking = False
-                if is_agent_speaking and now - last_activity_time > 40.0:
-                    is_agent_speaking = False
-
-                if not is_agent_speaking and not is_user_speaking:
-                    if now - last_activity_time > 15.0:  # Wait 15 seconds
-                        continuous_nudges += 1
-                        last_activity_time = asyncio.get_event_loop().time() # Reset timer
-                        
-                        if continuous_nudges >= 2:
-                            logger.info("Max nudges reached. Ending call due to silence.")
-                            try:
-                                # Mark the agent so end_call tool (if triggered) also uses the right message
-                                vetic_agent.silence_end = True
-                                bye = f"I'm sorry, I did not hear anything from you, {name}. I will call you back after some time. Thank you, Goodbye." if name else "I'm sorry, I did not hear anything from you. I will call you back after some time. Thank you, Goodbye."
-                                handle = session.say(bye, allow_interruptions=False)
-                                await handle.wait_for_playout()
-                                await delete_livekit_room(ctx.room.name)
-                                vetic_agent.call_ended_reported = True
-                                fire_event(ctx.room.name, "outbound", "call_ended", {
-                                    "owner": name,
-                                    "reason": "silence_timeout",
-                                })
-                                break
-                            except Exception as e:
-                                logger.warning(f"Failed to end call on timeout: {e}")
-                                break
-                        else:
-                            logger.info(f"Silence timeout triggered (nudge {continuous_nudges}). Nudging user.")
-                            try:
-                                session.say("Hello? Are you still there?", allow_interruptions=True)
-                            except Exception as e:
-                                logger.warning(f"Failed to nudge: {e}")
-        except Exception as e:
-            logger.error(f"Silence watcher error: {e}")
-
-    silence_task = asyncio.create_task(silence_watcher())
-    background_tasks.add(silence_task)
-    silence_task.add_done_callback(background_tasks.discard)
-    # -------------------------------
-
-    async def speak_greeting():
-        nonlocal last_activity_time
-        # A short settle so the caller's client finishes subscribing to the new
-        # audio track before Aarya starts talking (not a substitute for readiness —
-        # session.start() below has ALREADY been awaited by the time this runs).
-        await asyncio.sleep(0.3)
-        try:
-            handle = session.say(greeting)
-            logger.info(f"Spoke greeting: {greeting}")
-            # wait for the greeting to finish playing!
-            await handle.wait_for_playout()
-            # Reset timer after greeting COMPLETES so the user has full time to respond
-            last_activity_time = asyncio.get_event_loop().time()
-        except Exception as e:
-            logger.error(f"Failed to speak greeting in entrypoint: {e}")
-
-    from livekit.agents.voice.room_io import RoomOptions, AudioInputOptions
-
-    # noise_cancellation.NC() (plain stationary-noise cancellation) used to panic on
-    # session teardown here ("Nc::~Nc: Exception caught while destroying the session"
-    # -> abort) against livekit-plugins-noise-cancellation 0.2.6. Upgrading to 0.3.0
-    # and switching to BVC() (Background Voice Cancellation — trained to isolate one
-    # foreground speaker from other simultaneous human voices, unlike plain NC which
-    # only targets stationary noise like fans/static) resolved the panic AND is the
-    # correct tool for "the agent hears background voices as if they were the caller."
-    room_options_kwargs = {}
-    if noise_cancellation is not None:
-        room_options_kwargs["audio_input"] = AudioInputOptions(
-            noise_cancellation=noise_cancellation.BVC()
-        )
-
-    await session.start(
-        agent=vetic_agent,
-        room=ctx.room,
-        room_options=RoomOptions(**room_options_kwargs)
-    )
-
-    # Pre-warm the Sarvam TTS WebSocket immediately after the session starts
-    # (and STT is now listening). This opens the WebSocket connection in the
-    # background so the first word of the greeting has zero cold-start delay.
-    # Re-enabled: the earlier panic ("Nc::~Nc: Exception caught while destroying the
-    # session") was traced to noise_cancellation.NC(), not this call -- unrelated.
-    try:
-        vetic_agent.tts.prewarm()
-        logger.info("Sarvam TTS WebSocket pre-warm initiated.")
-    except Exception as e:
-        logger.warning(f"TTS prewarm failed (non-fatal): {e}")
-
-    # Only speak the greeting once session.start() above has actually finished —
-    # on a cold start (worker just launched / been idle) that call can take well
-    # over a second, and the old code raced it against a blind 1.0s sleep so the
-    # greeting fired into an audio pipeline that wasn't ready yet: session.say()
-    # either threw (swallowed by the except below) or the audio was dropped, and
-    # Aarya said nothing.
-    greeting_task = asyncio.create_task(speak_greeting())
-    background_tasks.add(greeting_task)
-    greeting_task.add_done_callback(background_tasks.discard)
+    await agent_runtime.run_agent(ctx, DEFINITION)
 
 
 if __name__ == "__main__":

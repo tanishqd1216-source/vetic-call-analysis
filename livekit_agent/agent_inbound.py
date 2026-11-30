@@ -20,35 +20,15 @@ resolutions) — the only thing that genuinely differs is the start of the call:
 
 Does NOT modify agent_outbound.py in any way.
 """
-import datetime
-import json
 import logging
-import os
-import asyncio
-import chromadb
 
+import chromadb  # noqa: F401  imported while the job process prewarms, not during a call
 from dotenv import load_dotenv
-from livekit import api
-from livekit.agents import (
-    JobContext,
-    MetricsCollectedEvent,
-    RoomInputOptions,
-    RunContext,
-    WorkerOptions,
-    cli,
-    function_tool,
-    get_job_context,
-    metrics,
-)
-from livekit.agents import inference
-from livekit.agents.voice import Agent, AgentSession
-from livekit.agents.llm import ChatMessage
-from livekit.plugins import openai, sarvam, silero
-from livekit.agents.telemetry import set_tracer_provider
-from opentelemetry.sdk.trace import TracerProvider
+from livekit.agents import JobContext, WorkerOptions, cli
+from livekit.plugins import openai, sarvam, silero  # noqa: F401  plugins must register at import
 
 try:
-    from livekit.plugins import noise_cancellation
+    from livekit.plugins import noise_cancellation  # noqa: F401
 except Exception as e:
     # On some Windows dev machines the plugin's native DLL is blocked by an
     # Application Control policy (WinError 4551) at import time. Degrade to no
@@ -56,29 +36,28 @@ except Exception as e:
     noise_cancellation = None
     logging.getLogger(__name__).warning(f"noise_cancellation plugin unavailable, running without BVC: {e}")
 
-from vetic_live_db import get_user_context, owner_first_name
-import runtime_paths
-from event_reporter import fire_event
-from integrations_loader import load_mcp_servers
+from vetic_live_db import get_user_context, owner_first_name  # noqa: F401  loads the customer data source
+import agent_runtime
+from agent_definition import (
+    AgentDefinition,
+    Goodbye,
+    Greeting,
+    Prompt,
+    SpeechToText,
+    TurnTaking,
+    assemble_prompt,
+)
 from agent_shared import (
     ANTI_GASLIGHTING_RULE,
     CHURN_THREAT_RULE,
     EMPATHY_RULE,
     HARD_RULES_INTRO,
     INTERRUPTION_HANDLING_RULE,
-    LATENCY_HEADER,
     NO_ETA_RULE,
     PERSONA_OPENING_LINE,
     PREMATURE_END_RULE,
     SECURITY_RULE,
     TONE_PARAGRAPH,
-    build_llm,
-    build_stt,
-    build_tts,
-    build_vad,
-    delete_livekit_room,
-    make_metrics_handler,
-    search_knowledge_base_impl,
     setup_langsmith,
 )
 
@@ -86,75 +65,6 @@ load_dotenv(override=True)
 load_dotenv("../.env", override=True)
 logger = logging.getLogger("vetic-agent-inbound")
 logger.setLevel(logging.INFO)
-
-# Keep strong references to background tasks to prevent garbage collection
-background_tasks = set()
-
-
-def _resolve_caller_phone_number() -> str:
-    """Best-effort resolution of the inbound SIP caller's phone number from the LiveKit
-    room's participant attributes, for callers who say "use the number I'm calling
-    from" instead of speaking their mobile number aloud. LiveKit SIP participants carry
-    their caller ID / trunk-dialed number as room-participant attributes
-    ("sip.phoneNumber" for the caller, "sip.trunkPhoneNumber" for the number dialed).
-    Returns "" if this isn't a SIP call (e.g. a browser test call via webcall.html) or
-    the attribute isn't present, so callers should fall back to asking for the number."""
-    try:
-        room = get_job_context().room
-    except Exception:
-        return ""
-    for participant in room.remote_participants.values():
-        attrs = getattr(participant, "attributes", None) or {}
-        number = attrs.get("sip.phoneNumber") or attrs.get("sip.trunkPhoneNumber")
-        if number:
-            return number
-    return ""
-
-
-# ── Live ops-dashboard state ───────────────────────────────────────────────────
-# One-way telemetry only: the running agent writes its current call state here on
-# every meaningful transition, and webcall_server.py's /api/inbound/state endpoint
-# reads this same file to serve the live inbound dashboard. Nothing ever reads this
-# file back into the agent, so the dashboard cannot influence the conversation.
-DASHBOARD_STATE_PATH = runtime_paths.dashboard_state()
-
-_CONTEXT_FIELD_MAP = {
-    "Owner name": "owner",
-    "Pet name": "pet",
-    "Last service / appointment type": "service",
-    "Last appointment date": "date",
-    "Clinic": "clinic",
-    "City": "city",
-}
-
-
-def _parse_context_fields(user_context: str) -> dict:
-    """Pulls the labelled fields out of vetic_db.get_user_context()'s formatted string
-    (e.g. "- Owner name: Kavita") into a flat dict for the dashboard's Information Section."""
-    fields = {v: "" for v in _CONTEXT_FIELD_MAP.values()}
-    for line in (user_context or "").split("\n"):
-        if line.startswith("- "):
-            label, _, val = line[2:].partition(":")
-            key = _CONTEXT_FIELD_MAP.get(label.strip())
-            if key:
-                fields[key] = val.strip()
-    return fields
-
-
-def _write_dashboard_state(state: dict) -> None:
-    try:
-        tmp_path = DASHBOARD_STATE_PATH + ".tmp"
-        with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump(state, f)
-        os.replace(tmp_path, DASHBOARD_STATE_PATH)  # atomic swap, no partial reads
-    except Exception as e:
-        logger.warning("failed to write dashboard state: %s", e)
-
-
-# ── Per-turn latency logging ──────────────────────────────────────────────────
-# Same mechanism as agent_outbound.py, written to a SEPARATE csv (own default filename) so
-# inbound and outbound call metrics don't get interleaved in one log.
-LATENCY_CSV = runtime_paths.inbound_latency_csv()
 
 # Persona + hard rules — same as agent_outbound.py's BASE_RULES, with the identity/verification
 # section rewritten for inbound (caller starts unidentified) instead of assuming a
@@ -410,419 +320,61 @@ CRITICAL PACING RULE: NEVER combine two steps into one response. Do NOT ask two 
 """
 
 
-def build_instructions(user_context: str = "", owner_name: str = "") -> str:
-    """Assemble the system prompt. Called once at call start (no record yet), and again
-    from the lookup_customer tool once a mobile number resolves to a record — the
-    latter call re-injects the fetched record via Agent.update_instructions()."""
-    parts = [BASE_RULES]
-    if user_context:
-        parts.append(user_context)
-    if owner_name:
-        parts.append(
-            f"The caller has been identified as {owner_name}. Address them by name "
+# Everything else that makes this agent what it is. agent_runtime.py runs it.
+DEFINITION = AgentDefinition(
+    key="vetic_inbound",
+    name="Vetic inbound customer support",
+    direction="inbound",
+    # The caller is unknown at first: the agent asks, then looks the record up
+    # mid-call with lookup_customer / use_caller_id.
+    customer_context="lookup",
+    ops_dashboard=True,
+    prompt=Prompt(
+        base_rules=BASE_RULES,
+        call_flow=CALL_FLOW,
+        assembler="sections",
+        identified_caller_note=(
+            "The caller has been identified as {owner_name}. Address them by name "
             "going forward and do not ask them to re-confirm their name."
-        )
-    parts.append(CALL_FLOW)
-    return "\n\n".join(parts)
+        ),
+    ),
+    greeting=Greeting(
+        anonymous="Hello! Good morning, this is Aarya from Vetic Pet Care. How can I help you today?",
+    ),
+    goodbye=Goodbye(
+        normal="Thank you for calling Vetic. Take care. Goodbye.",
+        normal_named="Thank you for calling Vetic, {name}. Take care. Goodbye.",
+        silence="I'm sorry, I did not hear anything from you. Please feel free to call us back. Thank you, Goodbye.",
+        silence_named="I'm sorry, I did not hear anything from you, {name}. Please feel free to call us back. Thank you, Goodbye.",
+    ),
+    # Adds phone-number vocabulary to the outbound hint: digits are what the
+    # identity lookup depends on.
+    stt=SpeechToText(
+        prompt="yes, no, okay, sorry, Vetic pet care, mobile number, phone number, "
+               "my number is, veterinary clinic, OPD consultation, doctor, pet, dog, "
+               "cat, refund, feedback, reschedule, zero one two three four five six "
+               "seven eight nine",
+    ),
+    # Framework-default turn detection and the full 2.5s endpointing ceiling:
+    # callers reading out a phone number pause more.
+    turn_taking=TurnTaking(endpointing_max_delay=2.5),
+    tools=("end_call", "lookup_customer", "report_dashboard_state", "search_knowledge_base", "use_caller_id"),
+)
 
 
-class InboundVeticAgent(Agent):
-    silence_end: bool = False  # Set to True when call ends due to user silence/no response
-    call_ended_reported: bool = False  # Guards the shutdown-callback fallback below from
-    # double-firing call_ended when end_call/silence_watcher already reported it themselves.
-
-    def __init__(self, instructions: str, greeting: str) -> None:
-        super().__init__(
-            vad=build_vad(),
-            allow_interruptions=True,
-            min_consecutive_speech_delay=0.1,
-            instructions=instructions,
-            stt=build_stt(
-                prompt="yes, no, okay, sorry, Vetic pet care, mobile number, phone number, "
-                       "my number is, veterinary clinic, OPD consultation, doctor, pet, dog, "
-                       "cat, refund, feedback, reschedule, zero one two three four five six "
-                       "seven eight nine",
-            ),
-            llm=build_llm(),
-            tts=build_tts(),
-        )
-        self._greeting = greeting
-        self._owner_name = ""  # unknown until lookup_customer resolves a record
-        self._user_context = ""
-        self._lookup_attempts = 0
-
-        # Live ops-dashboard state — reset fresh for every new call (this is a new
-        # instance per room), and written out immediately so the dashboard doesn't
-        # show a stale state left over from whatever call preceded this one.
-        self._dashboard_state = {
-            "active": True,
-            "identified": False,
-            "phase": "Introduction",
-            "category": "",
-            "resolution": "",
-            "owner": "", "pet": "", "service": "", "date": "", "clinic": "", "city": "",
-            "updated_at": datetime.datetime.now().isoformat(),
-        }
-        _write_dashboard_state(self._dashboard_state)
-
-        # Initialize knowledge base for dynamic tool search — same ChromaDB used by
-        # the outbound agent (shared knowledge_db directory, read-only access here).
-        db_path = os.path.join(os.path.dirname(__file__), "knowledge_db")
-        try:
-            self._chroma_client = chromadb.PersistentClient(path=db_path)
-            self._db_collection = self._chroma_client.get_collection("vetic_knowledge")
-        except Exception as e:
-            logger.warning(f"Failed to connect to ChromaDB: {e}")
-            self._db_collection = None
-
-    async def on_enter(self) -> None:
-        pass  # We will manually trigger greeting in entrypoint
-
-    async def _lookup_and_apply(self, mobile_number: str, no_match_note: str = "") -> str:
-        """Shared lookup logic for lookup_customer and use_caller_id: fetch the record,
-        stash it on the agent, and push it into the live system prompt via
-        update_instructions() so the rest of the call is grounded in the real record."""
-        self._lookup_attempts += 1
-        user_context = get_user_context(mobile_number)
-        if not user_context:
-            return (
-                "NO MATCH: No customer record was found for this mobile number. "
-                + no_match_note +
-                "If this was already the second attempt, apologize, proceed without "
-                "personalization, and note that manual account verification may be "
-                "needed, then move on to asking how you can help them."
-            )
-        name = owner_first_name(user_context)
-        self._owner_name = name
-        self._user_context = user_context
-        try:
-            await self.update_instructions(build_instructions(user_context, name))
-        except Exception as e:
-            logger.warning("failed to update instructions after lookup: %s", e)
-
-        self._dashboard_state.update({
-            "identified": True,
-            "phase": "Listening",
-            "updated_at": datetime.datetime.now().isoformat(),
-            **_parse_context_fields(user_context),
-        })
-        _write_dashboard_state(self._dashboard_state)
-        return (
-            "MATCH FOUND. Read the following details back to the caller in one short, "
-            "plain sentence and ask them to confirm it's correct before proceeding:\n"
-            + user_context
-        )
-
-    @function_tool
-    async def lookup_customer(self, mobile_number: str) -> str:
-        """Look up the caller's account in the customer database using the registered
-        mobile number they just stated. Call this immediately after the caller provides
-        their mobile number, BEFORE asking anything else. Pass the number as digits,
-        exactly as the caller said it (e.g. "9876543210")."""
-        logger.info("lookup_customer tool invoked with mobile_number: %s", mobile_number)
-        return await self._lookup_and_apply(
-            mobile_number,
-            "Ask the caller to repeat their mobile number once. ",
-        )
-
-    @function_tool
-    async def use_caller_id(self) -> str:
-        """Call this INSTEAD of lookup_customer when the caller says to use the number
-        they're calling from (e.g. "that's my registered number", "use my caller ID",
-        "same number") rather than speaking their mobile number aloud. Resolves the
-        actual number this call is coming from and looks up their account with it —
-        do not ask them to repeat digits in this case."""
-        logger.info("use_caller_id tool invoked")
-        phone = _resolve_caller_phone_number()
-        if not phone:
-            return (
-                "CALLER ID UNAVAILABLE: The phone number for this call could not be "
-                "detected automatically (this can happen on non-phone calls). "
-                "Ask the caller to state their registered mobile number instead."
-            )
-        return await self._lookup_and_apply(
-            phone,
-            f"The detected caller ID was {phone}. Ask the caller to state their "
-            "registered mobile number instead, in case it differs from the number "
-            "they're calling from. ",
-        )
-
-    @function_tool
-    async def report_dashboard_state(self, phase: str, category: str = "", resolution: str = "") -> str:
-        """One-way reporting hook for an internal live ops dashboard — call this silently
-        whenever you move into a new phase of the call (Listening, Resolution Lookup,
-        Offering Resolution, Wrapping Up), per the DASHBOARD REPORTING RULE. Purely for
-        observability: it has no effect on the conversation, nothing is read back from
-        it, and the caller must never be told about it."""
-        logger.info("report_dashboard_state: phase=%s category=%s resolution=%s", phase, category, resolution)
-        self._dashboard_state["phase"] = phase
-        self._dashboard_state["updated_at"] = datetime.datetime.now().isoformat()
-        if category:
-            self._dashboard_state["category"] = category
-        if resolution:
-            self._dashboard_state["resolution"] = resolution
-        _write_dashboard_state(self._dashboard_state)
-        fire_event(get_job_context().room.name, "inbound", "phase_change", self._dashboard_state)
-        return "noted"
-
-    @function_tool
-    async def search_knowledge_base(self, query: str) -> str:
-        """Search the company knowledge base for policies, pricing, and services (e.g. grooming, OPD, vaccinations). Call this BEFORE saying you don't know the answer."""
-        return search_knowledge_base_impl(self._db_collection, query, logger)
-
-    @function_tool
-    async def end_call(self, ctx: RunContext) -> None:
-        """You MUST call this tool to hang up and disconnect the call when the conversation is finished. Do NOT output a goodbye message in your text, just call this tool. The tool itself will say the final goodbye to the user and then disconnect."""
-        logger.info("end_call tool invoked — speaking goodbye, then closing")
-        self._dashboard_state.update({
-            "active": False,
-            "phase": "Ended",
-            "updated_at": datetime.datetime.now().isoformat(),
-        })
-        _write_dashboard_state(self._dashboard_state)
-        self.call_ended_reported = True
-        fire_event(get_job_context().room.name, "inbound", "call_ended", self._dashboard_state)
-        if self.silence_end:
-            bye = (
-                f"I'm sorry, I did not hear anything from you, {self._owner_name}. Please feel free to call us back. Thank you, Goodbye."
-                if self._owner_name
-                else "I'm sorry, I did not hear anything from you. Please feel free to call us back. Thank you, Goodbye."
-            )
-        else:
-            bye = (
-                f"Thank you for calling Vetic, {self._owner_name}. Take care. Goodbye."
-                if self._owner_name
-                else "Thank you for calling Vetic. Take care. Goodbye."
-            )
-        try:
-            handle = ctx.session.say(bye, allow_interruptions=False)
-            await handle.wait_for_playout()
-        except Exception as e:
-            logger.warning("goodbye playback failed: %s", e)
-        try:
-            room_name = get_job_context().room.name
-            await delete_livekit_room(room_name)
-            logger.info("deleted room %s to end the call for the caller", room_name)
-        except Exception as e:
-            logger.warning("delete_room failed: %s", e)
+def build_instructions(user_context: str = "", owner_name: str = "") -> str:
+    """The system prompt. Built once at call start (no record yet), and again
+    from the lookup tools once a mobile number resolves to a record. Reads
+    BASE_RULES and CALL_FLOW when it is called, so the eval harness can swap
+    them to test a variant."""
+    return assemble_prompt(
+        DEFINITION.prompt.assembler, BASE_RULES, CALL_FLOW, user_context, owner_name,
+        DEFINITION.prompt.identified_caller_note,
+    )
 
 
 async def entrypoint(ctx: JobContext) -> None:
-    await ctx.connect()
-
-    logger.info("--- STARTING INBOUND CALL (caller identity unknown until mobile number is provided) ---")
-    fire_event(ctx.room.name, "inbound", "call_started", {})
-
-    greeting = (
-        "Hello! Good morning, this is Aarya from Vetic Pet Care. How can I help you today?"
-    )
-
-    # Same turn-handling / endpointing tuning as the outbound agent (see agent_outbound.py for
-    # the detailed rationale on each of these values).
-    # interruption.min_words=0 (framework default): min_words>0 was measured adding ~1.9s
-    # before the agent even paused on a real call (see agent_outbound.py for the full
-    # trace) by forcing a wait for STT content before any pause could happen. Reverted
-    # to fast VAD-based pausing + resume_false_interruption's native false-interruption
-    # resume; noise/echo defense now lives at the Sarvam layer
-    # (SARVAM_INTERRUPT_MIN_SPEECH_FRAMES) instead.
-    # CRM/MCP connections this company enabled on the Meridian dashboard. The list
-    # is empty unless MERIDIAN_API_KEY is set and connections exist; when it is
-    # empty the session is built exactly as it was before this was added.
-    mcp_servers = await load_mcp_servers()
-    session = AgentSession(
-        turn_handling={
-            "turn_detection": inference.TurnDetector(),
-            "preemptive_generation": {"preemptive_tts": True},
-            "endpointing": {"max_delay": 2.5},
-            "interruption": {"min_duration": 0.5, "min_words": 0},
-        },
-        **({"mcp_servers": mcp_servers} if mcp_servers else {}),
-    )
-    vetic_agent = InboundVeticAgent(build_instructions(), greeting)
-    # call_id = this room's name, so every logged row can be traced back to this
-    # specific call and its turns read in order via the Turn column.
-    session.on("metrics_collected", make_metrics_handler(ctx.room.name, "inbound", LATENCY_CSV, LATENCY_HEADER, logger))
-
-    # Fallback for the one hangup path neither end_call nor the silence watcher
-    # covers: the CALLER disconnecting first (e.g. hanging up the phone). Both
-    # of those already set vetic_agent.call_ended_reported themselves, so this
-    # only fires call_ended when nothing else already did (see agent_outbound.py
-    # for the real caller-disconnect test that surfaced this gap).
-    async def _report_call_ended_fallback() -> None:
-        if vetic_agent.call_ended_reported:
-            return
-        vetic_agent.call_ended_reported = True
-        vetic_agent._dashboard_state.update({
-            "active": False,
-            "phase": "Ended",
-            "updated_at": datetime.datetime.now().isoformat(),
-        })
-        fire_event(ctx.room.name, "inbound", "call_ended", vetic_agent._dashboard_state)
-
-    ctx.add_shutdown_callback(_report_call_ended_fallback)
-
-    # --- Silence Timeout Watcher (identical mechanics to agent_outbound.py) ---
-    last_activity_time = asyncio.get_event_loop().time()
-    last_user_spoke_time = asyncio.get_event_loop().time()
-    is_agent_speaking = False
-    is_user_speaking = False
-    continuous_nudges = 0
-
-    @session.on("user_state_changed")
-    def on_user_state_changed(event):
-        nonlocal last_activity_time, last_user_spoke_time, is_user_speaking, continuous_nudges
-        state_str = str(getattr(event, "new_state", event)).lower()
-        if "speaking" in state_str:
-            is_user_speaking = True
-            last_user_spoke_time = asyncio.get_event_loop().time()
-            continuous_nudges = 0
-        else:
-            is_user_speaking = False
-        last_activity_time = asyncio.get_event_loop().time()
-        logger.info(f"User state changed: {state_str}")
-
-    @session.on("agent_state_changed")
-    def on_agent_state_changed(event):
-        nonlocal last_activity_time, is_agent_speaking, continuous_nudges
-        state_str = str(getattr(event, "new_state", event)).lower()
-        if "speaking" in state_str:
-            is_agent_speaking = True
-        else:
-            is_agent_speaking = False
-        last_activity_time = asyncio.get_event_loop().time()
-        logger.info(f"Agent state changed: {state_str}")
-
-    # Log what Aarya actually says each turn — see agent_outbound.py for the rationale.
-    @session.on("conversation_item_added")
-    def on_conversation_item_added(event):
-        item = event.item
-        role = getattr(item, "role", None)
-        text = getattr(item, "text_content", None)
-        if role and text:
-            logger.info(f"[transcript] {role}: {text!r}")
-
-    # Temporary diagnostics for the "agent doesn't stop talking on interruption"
-    # report — see agent_outbound.py for the rationale.
-    @session.on("user_input_transcribed")
-    def on_user_input_transcribed(event):
-        logger.info(
-            f"[interrupt-debug] transcript={event.transcript!r} is_final={event.is_final} "
-            f"agent_speaking={is_agent_speaking}"
-        )
-
-    @session.on("agent_false_interruption")
-    def on_agent_false_interruption(event):
-        logger.info(f"[interrupt-debug] agent_false_interruption resumed={event.resumed}")
-
-    # NOTE: a hand-rolled "wait 2s after an interruption, and if no words came through,
-    # assume it was noise and stay silent" watcher used to live here (on speech_created).
-    # It duplicated, and raced against, the framework's own resume_false_interruption /
-    # false_interruption_timeout mechanism, which already pauses (not fully cuts) the
-    # agent's speech on a VAD blip and resumes it from where it paused if nothing real
-    # follows within false_interruption_timeout -- strictly better than this file's old
-    # behavior of going silent and losing the rest of the sentence. Combined with
-    # interruption.min_words=1 above (which stops most noise blips from even
-    # registering as an interruption attempt), it was removed rather than kept as an
-    # uncoordinated second opinion. See agent_outbound.py for the fuller rationale.
-
-    async def silence_watcher():
-        nonlocal last_activity_time, is_user_speaking, is_agent_speaking, continuous_nudges
-        logger.info("Silence watcher started")
-        try:
-            while True:
-                state = ctx.room.connection_state
-                state_str = getattr(state, "name", str(state))
-                if "DISCONNECTED" in state_str or state == 3:
-                    break
-
-                await asyncio.sleep(1)
-                now = asyncio.get_event_loop().time()
-                if is_user_speaking and now - last_activity_time > 40.0:
-                    is_user_speaking = False
-                if is_agent_speaking and now - last_activity_time > 40.0:
-                    is_agent_speaking = False
-
-                if not is_agent_speaking and not is_user_speaking:
-                    if now - last_activity_time > 15.0:  # Wait 15 seconds
-                        continuous_nudges += 1
-                        last_activity_time = asyncio.get_event_loop().time()
-
-                        if continuous_nudges >= 2:
-                            logger.info("Max nudges reached. Ending call due to silence.")
-                            try:
-                                vetic_agent.silence_end = True
-                                vetic_agent._dashboard_state.update({
-                                    "active": False,
-                                    "phase": "Ended",
-                                    "updated_at": datetime.datetime.now().isoformat(),
-                                })
-                                _write_dashboard_state(vetic_agent._dashboard_state)
-                                vetic_agent.call_ended_reported = True
-                                fire_event(ctx.room.name, "inbound", "call_ended", vetic_agent._dashboard_state)
-                                # Read the owner name dynamically — it may have been
-                                # resolved mid-call via lookup_customer, unlike the
-                                # outbound agent which knows it from the start.
-                                owner_name = vetic_agent._owner_name
-                                bye = (
-                                    f"I'm sorry, I did not hear anything from you, {owner_name}. Please feel free to call us back. Thank you, Goodbye."
-                                    if owner_name
-                                    else "I'm sorry, I did not hear anything from you. Please feel free to call us back. Thank you, Goodbye."
-                                )
-                                handle = session.say(bye, allow_interruptions=False)
-                                await handle.wait_for_playout()
-                                await delete_livekit_room(ctx.room.name)
-                                break
-                            except Exception as e:
-                                logger.warning(f"Failed to end call on timeout: {e}")
-                                break
-                        else:
-                            logger.info(f"Silence timeout triggered (nudge {continuous_nudges}). Nudging user.")
-                            try:
-                                session.say("Hello? Are you still there?", allow_interruptions=True)
-                            except Exception as e:
-                                logger.warning(f"Failed to nudge: {e}")
-        except Exception as e:
-            logger.error(f"Silence watcher error: {e}")
-
-    silence_task = asyncio.create_task(silence_watcher())
-    background_tasks.add(silence_task)
-    silence_task.add_done_callback(background_tasks.discard)
-    # -------------------------------
-
-    async def speak_greeting():
-        nonlocal last_activity_time
-        await asyncio.sleep(0.3)
-        try:
-            handle = session.say(greeting)
-            logger.info(f"Spoke greeting: {greeting}")
-            await handle.wait_for_playout()
-            last_activity_time = asyncio.get_event_loop().time()
-        except Exception as e:
-            logger.error(f"Failed to speak greeting in entrypoint: {e}")
-
-    from livekit.agents.voice.room_io import RoomOptions, AudioInputOptions
-
-    room_options_kwargs = {}
-    if noise_cancellation is not None:
-        room_options_kwargs["audio_input"] = AudioInputOptions(
-            noise_cancellation=noise_cancellation.BVC()
-        )
-
-    await session.start(
-        agent=vetic_agent,
-        room=ctx.room,
-        room_options=RoomOptions(**room_options_kwargs)
-    )
-
-    try:
-        vetic_agent.tts.prewarm()
-        logger.info("Sarvam TTS WebSocket pre-warm initiated.")
-    except Exception as e:
-        logger.warning(f"TTS prewarm failed (non-fatal): {e}")
-
-    greeting_task = asyncio.create_task(speak_greeting())
-    background_tasks.add(greeting_task)
-    greeting_task.add_done_callback(background_tasks.discard)
+    await agent_runtime.run_agent(ctx, DEFINITION)
 
 
 if __name__ == "__main__":

@@ -69,7 +69,32 @@ Both agents talk to the [Meridian dashboard](https://github.com/tanishqd1216-sou
 
 Both are best-effort: no key, a rejected key or an unreachable backend is logged once and the call carries on. Note that enabling a connection adds tools to a prompt that has only been evaluated without them, so re-run the eval harness (section 6) before relying on one in production.
 
-## 5. Setup & Execution
+## 5. How an agent is defined
+
+An agent is an `AgentDefinition` (`agent_definition.py`): its prompts, greeting and goodbye lines, the tools the LLM gets, the voice, the model and the turn-taking tuning. One runtime, `agent_runtime.py`, runs any definition. `agent_outbound.py` and `agent_inbound.py` now hold only their prompts and their definition.
+
+| File | What it is |
+|---|---|
+| `agent_definition.py` | The definition format, its validation, and the prompt assemblers. Standard library only. |
+| `agent_shared.py` | Runtime pieces and the ten prompt rules every Vetic agent shares word for word. |
+| `agent_runtime.py` | The agent class, its tools, and the call entrypoint. |
+| `definition_loader.py` | Picks the definition a call runs: the dashboard's published version if there is one, otherwise the built-in one. |
+| `agent_outbound.py`, `agent_inbound.py` | `BASE_RULES`, `CALL_FLOW`, and `DEFINITION` for each Vetic agent, plus a worker entrypoint. |
+| `agent_worker.py` | One worker for any agent; the dispatcher names the agent in the job metadata. The web console does not use it yet. |
+| `tools/sync_agent_definitions.py` | Publishes the built-in definitions to the dashboard. |
+
+Two behaviours are switched by the definition rather than written twice:
+
+- `customer_context`: `preloaded` loads the customer record before the call (outbound); `lookup` starts with an unknown caller and fetches the record mid-call (inbound).
+- `ops_dashboard`: tracks the call's phase for the live inbound dashboard and reports the end of the call before the goodbye.
+
+**Which definition a call runs.** By default, the one in this repository. If `MERIDIAN_API_KEY` is set and a version has been published on the dashboard for that agent, the call runs the published version; if the dashboard is unreachable or the published version cannot be read, it falls back to the built-in one. Every `call_started` event records the key, source, version and hash of the definition that ran. Set `AGENT_DEFINITIONS=local` to ignore the dashboard.
+
+**Changing a prompt.** Edit `BASE_RULES` / `CALL_FLOW` in the agent file (or a shared rule in `agent_shared.py`), re-run the eval harness, then refresh the snapshot with `python tests/agent_snapshot.py --write`. `tests/test_agent_snapshot.py` fails until you do, on purpose: it pins the exact prompts, tool schemas and speech settings.
+
+**Adding an agent.** Write a definition. If it needs nothing the two existing agents don't do, no runtime code changes. A tool that does not exist yet still has to be written in `agent_runtime.py`.
+
+## 6. Setup & Execution
 
 ### Prerequisites
 - Python 3.10+
@@ -115,13 +140,19 @@ Three things differ from a local run:
 The customer ticket database is not in the image. Mount it and set `TICKET_DB_PATH`, or set `VETIC_MONGO_URI`; without either, calls run with no customer record.
 
 ### Unit tests
+
+`tests/test_agent_definition.py`, `tests/test_agent_runtime.py` and `tests/test_agent_snapshot.py` cover the definition format, the runtime's behaviour around a call (which definition runs, the order of events when a call ends, the identity lookup) and the exact prompts and tool schemas. They need the agent's packages installed but no credentials and no network:
+
+```bash
+pytest tests/test_agent_definition.py tests/test_agent_runtime.py tests/test_agent_snapshot.py
+```
 ```bat
 pip install pytest
 pytest tests/test_meridian_client.py tests/test_runtime_paths.py
 ```
 Covers the dashboard client code and path resolution only (no network, no API keys). CI runs these plus a compile check of every module on each push.
 
-## 6. Evaluation
+## 7. Evaluation
 
 Correctness and business-rule compliance are graded automatically, not just tested by hand: see
 `tests/eval/` — `rubric.py` defines the tagged business rules an LLM judge grades against,

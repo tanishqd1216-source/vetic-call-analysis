@@ -1,0 +1,597 @@
+"""The runtime and the definition loader, without LiveKit, a network or keys.
+
+What a call says to the LLM is covered by test_agent_snapshot.py. These tests
+cover what the runtime DOES around a call: which definition it picks, the order
+of side effects when a call ends, and the identity lookup.
+
+    pip install pytest python-dotenv pandas openpyxl "httpx>=0.27" \
+        "livekit-agents[openai,mcp]~=1.2" "livekit-plugins-sarvam~=1.2" "livekit-plugins-silero~=1.2"
+    pytest tests/test_agent_runtime.py
+"""
+
+import asyncio
+import json
+import os
+import sys
+import types
+
+import httpx
+import pytest
+
+pytest.importorskip("livekit.plugins.openai")
+pytest.importorskip("livekit.plugins.sarvam")
+pytest.importorskip("livekit.plugins.silero")
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+os.environ.setdefault("OPENAI_API_KEY", "sk-test-not-a-real-key")
+os.environ.setdefault("SARVAM_API_KEY", "test-not-a-real-key")
+
+import agent_inbound  # noqa: E402
+import agent_outbound  # noqa: E402
+import agent_runtime  # noqa: E402
+import definition_loader  # noqa: E402
+from agent_definition import AgentDefinition  # noqa: E402
+
+OUTBOUND = agent_outbound.DEFINITION
+INBOUND = agent_inbound.DEFINITION
+ROOM = "web-call-test"
+
+
+@pytest.fixture(autouse=True)
+def isolated(monkeypatch, tmp_path):
+    for name in ("MERIDIAN_API_KEY", "MERIDIAN_API_URL", "AGENT_DEFINITIONS", "AGENT_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("DASHBOARD_STATE_PATH", str(tmp_path / "dashboard_state.json"))
+    monkeypatch.setenv("AGENT_ENV_FILE", str(tmp_path / ".env"))
+    # The knowledge base is not under test, and opening it rewrites its file.
+    monkeypatch.setattr(agent_runtime, "open_knowledge_collection", lambda name, log: (None, None))
+    definition_loader._warned.clear()
+
+
+# ── The built-in definitions ──────────────────────────────────────────────────
+
+def test_builtin_definitions_survive_json():
+    for definition in (OUTBOUND, INBOUND):
+        again = AgentDefinition.from_dict(json.loads(json.dumps(definition.to_dict())))
+        assert again == definition
+        assert again.content_hash() == definition.content_hash()
+
+
+def test_builtin_definitions_assemble_the_same_prompt_as_their_module():
+    record = "- Owner name: Kavita\n- Pet name: Bruno\n- Last service / appointment type: Grooming"
+    assert OUTBOUND.build_instructions(record, "Kavita") == agent_outbound.build_instructions(record, "Kavita")
+    assert INBOUND.build_instructions() == agent_inbound.build_instructions()
+    assert INBOUND.build_instructions(record, "Kavita") == agent_inbound.build_instructions(record, "Kavita")
+
+
+def test_eval_harness_can_still_swap_the_prompt(monkeypatch):
+    """tests/eval/run_eval.py replaces the module's BASE_RULES / CALL_FLOW and
+    calls build_instructions to try a prompt variant."""
+    monkeypatch.setattr(agent_outbound, "BASE_RULES", "VARIANT RULES")
+    monkeypatch.setattr(agent_outbound, "CALL_FLOW", "VARIANT FLOW")
+    assert agent_outbound.build_instructions("", "") == "VARIANT RULES\n\nVARIANT FLOW"
+    monkeypatch.setattr(agent_inbound, "BASE_RULES", "VARIANT RULES")
+    monkeypatch.setattr(agent_inbound, "CALL_FLOW", "VARIANT FLOW")
+    assert agent_inbound.build_instructions() == "VARIANT RULES\n\nVARIANT FLOW"
+
+
+def test_spoken_lines_are_the_ones_the_agents_always_used():
+    assert OUTBOUND.greeting_for("Kavita") == "Good morning, am I speaking with Kavita? This is Aarya calling from Vetic."
+    assert OUTBOUND.greeting_for("") == "Good morning, this is Aarya calling from Vetic. May I confirm who I'm speaking with?"
+    assert OUTBOUND.goodbye_for("Kavita") == "Thank you, Kavita. Take care, and we'll be in touch shortly. Goodbye."
+    assert OUTBOUND.goodbye_for("") == "Thank you. Take care, and we'll be in touch shortly. Goodbye."
+    assert OUTBOUND.goodbye_for("Kavita", silence=True) == (
+        "I'm sorry, I did not hear anything from you, Kavita. I will call you back after some time. Thank you, Goodbye."
+    )
+    assert OUTBOUND.goodbye_for("", silence=True) == (
+        "I'm sorry, I did not hear anything from you. I will call you back after some time. Thank you, Goodbye."
+    )
+    assert INBOUND.greeting_for("") == "Hello! Good morning, this is Aarya from Vetic Pet Care. How can I help you today?"
+    assert INBOUND.goodbye_for("Kavita") == "Thank you for calling Vetic, Kavita. Take care. Goodbye."
+    assert INBOUND.goodbye_for("") == "Thank you for calling Vetic. Take care. Goodbye."
+    assert INBOUND.goodbye_for("Kavita", silence=True) == (
+        "I'm sorry, I did not hear anything from you, Kavita. Please feel free to call us back. Thank you, Goodbye."
+    )
+    assert INBOUND.goodbye_for("", silence=True) == (
+        "I'm sorry, I did not hear anything from you. Please feel free to call us back. Thank you, Goodbye."
+    )
+    assert OUTBOUND.silence.nudge == INBOUND.silence.nudge == "Hello? Are you still there?"
+    assert (OUTBOUND.silence.timeout_seconds, OUTBOUND.silence.max_nudges) == (15, 2)
+    assert (INBOUND.silence.timeout_seconds, INBOUND.silence.max_nudges) == (15, 2)
+
+
+def test_turn_handling_is_what_each_agent_always_passed():
+    assert agent_runtime.turn_handling_spec(OUTBOUND) == {
+        "turn_detector_kwargs": {"unlikely_threshold": {"en": 0.40}},
+        "preemptive_generation": {"preemptive_tts": True},
+        "endpointing": {"max_delay": 1.5},
+        "interruption": {"min_duration": 0.5, "min_words": 0},
+    }
+    assert agent_runtime.turn_handling_spec(INBOUND) == {
+        "turn_detector_kwargs": {},
+        "preemptive_generation": {"preemptive_tts": True},
+        "endpointing": {"max_delay": 2.5},
+        "interruption": {"min_duration": 0.5, "min_words": 0},
+    }
+
+
+def test_each_direction_keeps_its_own_latency_log_and_logger(monkeypatch):
+    monkeypatch.setenv("LATENCY_CSV_PATH", "out.csv")
+    monkeypatch.setenv("INBOUND_LATENCY_CSV_PATH", "in.csv")
+    assert agent_runtime.latency_csv_for(OUTBOUND) == "out.csv"
+    assert agent_runtime.latency_csv_for(INBOUND) == "in.csv"
+    assert agent_runtime.logger_for(OUTBOUND).name == "vetic-agent"
+    assert agent_runtime.logger_for(INBOUND).name == "vetic-agent-inbound"
+
+
+# ── Ending a call ─────────────────────────────────────────────────────────────
+
+class FakeSession:
+    def __init__(self, log):
+        self.log = log
+
+    def say(self, text, allow_interruptions=True):
+        self.log.append(("say", text))
+
+        class Handle:
+            async def wait_for_playout(handle_self):
+                self.log.append(("playout_done",))
+
+        return Handle()
+
+
+@pytest.fixture
+def effects(monkeypatch):
+    """Records, in order, everything end_call does to the outside world."""
+    log = []
+
+    async def fake_delete(room_name):
+        log.append(("delete_room", room_name))
+
+    def fake_event(call_id, direction, event_type, payload=None):
+        log.append(("event", direction, event_type, dict(payload or {})))
+
+    job = types.SimpleNamespace(room=types.SimpleNamespace(name=ROOM, remote_participants={}))
+    monkeypatch.setattr(agent_runtime, "delete_livekit_room", fake_delete)
+    monkeypatch.setattr(agent_runtime, "fire_event", fake_event)
+    monkeypatch.setattr(agent_runtime, "get_job_context", lambda: job)
+    return log
+
+
+def tool(agent, name):
+    return next(t for t in agent.tools if t.info.name == name)
+
+
+def end_call(agent, log):
+    ctx = types.SimpleNamespace(session=FakeSession(log))
+    asyncio.run(tool(agent, "end_call")(ctx))
+
+
+def test_outbound_reports_the_end_after_hanging_up(effects):
+    agent = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita")
+    end_call(agent, effects)
+    assert effects == [
+        ("say", "Thank you, Kavita. Take care, and we'll be in touch shortly. Goodbye."),
+        ("playout_done",),
+        ("delete_room", ROOM),
+        ("event", "outbound", "call_ended", {"owner": "Kavita", "reason": "normal"}),
+    ]
+    assert agent.call_ended_reported is True
+
+
+def test_outbound_silence_ending_uses_the_callback_goodbye(effects):
+    agent = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "")
+    agent.silence_end = True
+    end_call(agent, effects)
+    assert effects[0] == (
+        "say", "I'm sorry, I did not hear anything from you. I will call you back after some time. Thank you, Goodbye.",
+    )
+    assert effects[-1] == ("event", "outbound", "call_ended", {"owner": "", "reason": "silence_timeout"})
+
+
+def test_outbound_does_not_report_the_end_if_the_room_could_not_be_closed(effects, monkeypatch):
+    async def failing_delete(room_name):
+        raise RuntimeError("livekit unavailable")
+
+    monkeypatch.setattr(agent_runtime, "delete_livekit_room", failing_delete)
+    agent = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita")
+    end_call(agent, effects)
+    assert [e[0] for e in effects] == ["say", "playout_done"]
+    # Left for the shutdown fallback, which reports "caller_disconnected".
+    assert agent.call_ended_reported is False
+
+
+def test_inbound_reports_the_end_with_dashboard_state_before_the_goodbye(effects, tmp_path):
+    agent = agent_runtime.ConfiguredAgent(INBOUND, "prompt", "hello")
+    end_call(agent, effects)
+    kinds = [e[0] for e in effects]
+    assert kinds == ["event", "say", "playout_done", "delete_room"]
+    _, direction, event_type, payload = effects[0]
+    assert (direction, event_type) == ("inbound", "call_ended")
+    assert payload["active"] is False and payload["phase"] == "Ended" and payload["identified"] is False
+    assert effects[1] == ("say", "Thank you for calling Vetic. Take care. Goodbye.")
+    assert agent.call_ended_reported is True
+    written = json.loads((tmp_path / "dashboard_state.json").read_text(encoding="utf-8"))
+    assert written["phase"] == "Ended" and written["active"] is False
+
+
+def test_inbound_starts_with_a_fresh_dashboard_state_and_outbound_has_none(tmp_path):
+    inbound = agent_runtime.ConfiguredAgent(INBOUND, "prompt", "hello")
+    written = json.loads((tmp_path / "dashboard_state.json").read_text(encoding="utf-8"))
+    assert written["phase"] == "Introduction" and written["active"] is True
+    assert set(written) == {
+        "active", "identified", "phase", "category", "resolution",
+        "owner", "pet", "service", "date", "clinic", "city", "updated_at",
+    }
+    assert inbound.owner_name == ""
+
+    (tmp_path / "dashboard_state.json").unlink()
+    outbound = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita")
+    assert outbound._dashboard_state is None
+    assert not (tmp_path / "dashboard_state.json").exists()
+    assert outbound.owner_name == "Kavita"
+
+
+def test_report_dashboard_state_records_the_phase(effects, tmp_path):
+    agent = agent_runtime.ConfiguredAgent(INBOUND, "prompt", "hello")
+    result = asyncio.run(tool(agent, "report_dashboard_state")(
+        phase="Resolution Lookup", category="Rash or allergy after grooming",
+    ))
+    assert result == "noted"
+    _, direction, event_type, payload = effects[-1]
+    assert (direction, event_type) == ("inbound", "phase_change")
+    assert payload["phase"] == "Resolution Lookup" and payload["category"] == "Rash or allergy after grooming"
+    written = json.loads((tmp_path / "dashboard_state.json").read_text(encoding="utf-8"))
+    assert written["phase"] == "Resolution Lookup"
+
+
+# ── Identity lookup ───────────────────────────────────────────────────────────
+
+RECORD = (
+    "CUSTOMER RECORD ON FILE (the person you are calling).\n"
+    "- Owner name: Mrs. Kavita Sharma\n- Pet name: Bruno\n"
+    "- Last service / appointment type: Grooming\n- City: Bengaluru"
+)
+
+
+@pytest.fixture
+def customer_db(monkeypatch):
+    records = {"9876543210": RECORD}
+    db = types.SimpleNamespace(
+        get_user_context=lambda identifier: records.get(str(identifier), ""),
+        owner_first_name=lambda context: "Kavita" if context else "",
+    )
+    monkeypatch.setattr(agent_runtime, "_customer_db", lambda: db)
+    return records
+
+
+def test_lookup_customer_grounds_the_rest_of_the_call_in_the_record(effects, customer_db, monkeypatch, tmp_path):
+    agent = agent_runtime.ConfiguredAgent(INBOUND, INBOUND.build_instructions(), "hello")
+    updated = []
+
+    async def record_update(instructions):
+        updated.append(instructions)
+
+    monkeypatch.setattr(agent, "update_instructions", record_update)
+    result = asyncio.run(tool(agent, "lookup_customer")(mobile_number="9876543210"))
+
+    assert result == (
+        "MATCH FOUND. Read the following details back to the caller in one short, "
+        "plain sentence and ask them to confirm it's correct before proceeding:\n" + RECORD
+    )
+    assert updated == [agent_inbound.build_instructions(RECORD, "Kavita")]
+    assert agent.owner_name == "Kavita"
+    assert agent.goodbye_text() == "Thank you for calling Vetic, Kavita. Take care. Goodbye."
+    written = json.loads((tmp_path / "dashboard_state.json").read_text(encoding="utf-8"))
+    assert written["identified"] is True and written["phase"] == "Listening"
+    assert (written["owner"], written["pet"], written["service"], written["city"]) == (
+        "Mrs. Kavita Sharma", "Bruno", "Grooming", "Bengaluru",
+    )
+
+
+def test_lookup_customer_without_a_match_tells_the_llm_what_to_do(effects, customer_db):
+    agent = agent_runtime.ConfiguredAgent(INBOUND, "prompt", "hello")
+    result = asyncio.run(tool(agent, "lookup_customer")(mobile_number="0000000000"))
+    assert result == (
+        "NO MATCH: No customer record was found for this mobile number. "
+        "Ask the caller to repeat their mobile number once. "
+        "If this was already the second attempt, apologize, proceed without "
+        "personalization, and note that manual account verification may be "
+        "needed, then move on to asking how you can help them."
+    )
+    assert agent.owner_name == ""
+
+
+def test_use_caller_id_falls_back_when_the_call_has_no_phone_number(effects, customer_db):
+    agent = agent_runtime.ConfiguredAgent(INBOUND, "prompt", "hello")
+    result = asyncio.run(tool(agent, "use_caller_id")())
+    assert result == (
+        "CALLER ID UNAVAILABLE: The phone number for this call could not be "
+        "detected automatically (this can happen on non-phone calls). "
+        "Ask the caller to state their registered mobile number instead."
+    )
+
+
+def test_use_caller_id_looks_up_the_sip_number(effects, customer_db, monkeypatch):
+    caller = types.SimpleNamespace(attributes={"sip.phoneNumber": "9876543210"})
+    job = types.SimpleNamespace(room=types.SimpleNamespace(name=ROOM, remote_participants={"p": caller}))
+    monkeypatch.setattr(agent_runtime, "get_job_context", lambda: job)
+    agent = agent_runtime.ConfiguredAgent(INBOUND, "prompt", "hello")
+
+    async def no_update(instructions):
+        return None
+
+    monkeypatch.setattr(agent, "update_instructions", no_update)
+    result = asyncio.run(tool(agent, "use_caller_id")())
+    assert result.startswith("MATCH FOUND.")
+    assert agent.owner_name == "Kavita"
+
+
+# ── Who an outbound call is for ───────────────────────────────────────────────
+
+def job_ctx(metadata=None):
+    return types.SimpleNamespace(job=types.SimpleNamespace(metadata=metadata))
+
+
+def test_customer_identifier_comes_from_job_metadata_then_env_file_then_default(monkeypatch, tmp_path):
+    monkeypatch.delenv("TEST_CALL_IDENTIFIER", raising=False)
+    assert agent_runtime.resolve_customer_identifier(job_ctx()) == "352027"
+    monkeypatch.setenv("TEST_CALL_IDENTIFIER", "111")
+    assert agent_runtime.resolve_customer_identifier(job_ctx()) == "111"
+    (tmp_path / ".env").write_text("TEST_CALL_IDENTIFIER=222\n", encoding="utf-8")
+    assert agent_runtime.resolve_customer_identifier(job_ctx()) == "222"
+    assert agent_runtime.resolve_customer_identifier(job_ctx('{"customer": "9876543210"}')) == "9876543210"
+    assert agent_runtime.resolve_customer_identifier(job_ctx("not json")) == "222"
+
+
+# ── Which definition a call runs ──────────────────────────────────────────────
+
+def dashboard(status=200, body=None):
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if isinstance(body, (dict, list)):
+            return httpx.Response(status, json=body)
+        return httpx.Response(status, text=body or "")
+
+    return httpx.MockTransport(handler), seen
+
+
+def resolve(key, **kwargs):
+    return asyncio.run(definition_loader.resolve_definition(key, **kwargs))
+
+
+def test_without_a_key_the_builtin_definition_runs_and_nothing_is_fetched():
+    transport, seen = dashboard(200, {"version": 3, "definition": OUTBOUND.to_dict()})
+    resolved = resolve("vetic_outbound", builtin=OUTBOUND, transport=transport)
+    assert resolved.definition is OUTBOUND
+    assert (resolved.source, resolved.version) == ("builtin", None)
+    assert resolved.sha256 == OUTBOUND.content_hash()
+    assert seen == []
+
+
+def test_a_published_definition_wins(monkeypatch):
+    monkeypatch.setenv("MERIDIAN_API_KEY", "mrd_test")
+    monkeypatch.setenv("MERIDIAN_API_URL", "http://dashboard.test")
+    published = OUTBOUND.to_dict()
+    published["llm_model"] = "gpt-4o"
+    transport, seen = dashboard(200, {"version": 7, "definition": published})
+
+    resolved = resolve("vetic_outbound", builtin=OUTBOUND, transport=transport)
+
+    assert (resolved.source, resolved.version) == ("dashboard", 7)
+    assert resolved.definition.llm_model == "gpt-4o"
+    assert resolved.definition.prompt == OUTBOUND.prompt
+    assert resolved.sha256 != OUTBOUND.content_hash()
+    assert str(seen[0].url) == "http://dashboard.test/api/agent/definitions/vetic_outbound"
+    assert seen[0].headers["x-api-key"] == "mrd_test"
+
+
+@pytest.mark.parametrize("status, body", [
+    (404, {"error": "not found"}),
+    (401, {"error": "unauthenticated"}),
+    (403, {"error": "api key lacks required scope"}),
+    (500, "boom"),
+    (200, "not json"),
+    (200, {"version": 1}),
+    (200, {"version": 1, "definition": {"key": "vetic_outbound"}}),
+    (200, {"version": 1, "definition": dict(INBOUND.to_dict())}),
+])
+def test_anything_unusable_from_the_dashboard_falls_back_to_the_builtin(monkeypatch, status, body):
+    monkeypatch.setenv("MERIDIAN_API_KEY", "mrd_test")
+    transport, _ = dashboard(status, body)
+    resolved = resolve("vetic_outbound", builtin=OUTBOUND, transport=transport)
+    assert resolved.definition is OUTBOUND and resolved.source == "builtin"
+
+
+def test_an_unreachable_dashboard_falls_back_to_the_builtin(monkeypatch):
+    monkeypatch.setenv("MERIDIAN_API_KEY", "mrd_test")
+
+    def handler(request):
+        raise httpx.ConnectError("refused")
+
+    resolved = resolve("vetic_inbound", builtin=INBOUND, transport=httpx.MockTransport(handler))
+    assert resolved.definition is INBOUND and resolved.source == "builtin"
+
+
+def test_agent_definitions_local_ignores_the_dashboard(monkeypatch):
+    monkeypatch.setenv("MERIDIAN_API_KEY", "mrd_test")
+    monkeypatch.setenv("AGENT_DEFINITIONS", "local")
+    transport, seen = dashboard(200, {"version": 7, "definition": OUTBOUND.to_dict()})
+    resolved = resolve("vetic_outbound", builtin=OUTBOUND, transport=transport)
+    assert resolved.source == "builtin" and seen == []
+
+
+def test_builtins_are_found_by_key_and_unknown_agents_are_an_error():
+    assert resolve("vetic_inbound").definition == INBOUND
+    assert resolve("vetic_outbound").definition == OUTBOUND
+    with pytest.raises(LookupError):
+        resolve("nobody_home")
+
+
+def test_an_agent_that_only_exists_on_the_dashboard_can_run(monkeypatch):
+    monkeypatch.setenv("MERIDIAN_API_KEY", "mrd_test")
+    sales = OUTBOUND.to_dict()
+    sales.update(key="acme_sales", name="Acme sales")
+    transport, _ = dashboard(200, {"version": 1, "definition": sales})
+    resolved = resolve("acme_sales", transport=transport)
+    assert resolved.definition.key == "acme_sales" and resolved.source == "dashboard"
+
+
+def test_the_job_names_the_agent_for_the_shared_worker(monkeypatch):
+    assert definition_loader.agent_key_for_job(job_ctx('{"agent": "vetic_inbound"}')) == "vetic_inbound"
+    with pytest.raises(LookupError):
+        definition_loader.agent_key_for_job(job_ctx())
+    monkeypatch.setenv("AGENT_KEY", "vetic_outbound")
+    assert definition_loader.agent_key_for_job(job_ctx()) == "vetic_outbound"
+    assert definition_loader.agent_key_for_job(job_ctx("garbage")) == "vetic_outbound"
+
+
+def test_call_events_say_which_definition_ran():
+    resolved = resolve("vetic_outbound", builtin=OUTBOUND)
+    assert agent_runtime.definition_info(resolved) == {
+        "key": "vetic_outbound", "source": "builtin", "version": None, "sha256": OUTBOUND.content_hash(),
+    }
+
+
+# ── A whole call, with a fake LiveKit session ─────────────────────────────────
+
+class FakeAgentSession:
+    instances = []
+
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
+        self.handlers = {}
+        self.said = []
+        self.started_with = None
+        FakeAgentSession.instances.append(self)
+
+    def on(self, event, handler=None):
+        if handler is not None:
+            self.handlers[event] = handler
+            return handler
+
+        def register(fn):
+            self.handlers[event] = fn
+            return fn
+
+        return register
+
+    async def start(self, **kwargs):
+        self.started_with = kwargs
+
+    def say(self, text, allow_interruptions=True):
+        self.said.append(text)
+
+        class Handle:
+            async def wait_for_playout(self):
+                return None
+
+        return Handle()
+
+
+def run_fake_call(monkeypatch, definition, events, *, mcp_servers=()):
+    """Runs run_call up to the spoken greeting and returns (session, agent,
+    shutdown callbacks)."""
+    from livekit.plugins import sarvam
+
+    FakeAgentSession.instances.clear()
+    shutdown = []
+    ctx = types.SimpleNamespace(
+        room=types.SimpleNamespace(name=ROOM, connection_state="DISCONNECTED", remote_participants={}),
+        job=types.SimpleNamespace(metadata='{"customer": "9876543210"}'),
+        add_shutdown_callback=shutdown.append,
+    )
+
+    async def fake_mcp():
+        return list(mcp_servers)
+
+    monkeypatch.setattr(agent_runtime, "AgentSession", FakeAgentSession)
+    monkeypatch.setattr(agent_runtime, "build_turn_handling", agent_runtime.turn_handling_spec)
+    monkeypatch.setattr(agent_runtime, "load_mcp_servers", fake_mcp)
+    monkeypatch.setattr(agent_runtime, "fire_event",
+                        lambda call_id, direction, event_type, payload=None: events.append(
+                            (call_id, direction, event_type, dict(payload or {}))))
+    monkeypatch.setattr(sarvam.TTS, "prewarm", lambda self: None)
+
+    async def scenario():
+        resolved = await definition_loader.resolve_definition(definition.key, builtin=definition)
+        await agent_runtime.run_call(ctx, resolved)
+        await asyncio.sleep(0.5)  # the greeting is spoken 0.3s after the session starts
+
+    asyncio.run(scenario())
+    session = FakeAgentSession.instances[0]
+    return session, session.started_with["agent"], shutdown
+
+
+EXPECTED_HANDLERS = {
+    "metrics_collected", "user_state_changed", "agent_state_changed",
+    "conversation_item_added", "user_input_transcribed", "agent_false_interruption",
+}
+
+
+def test_an_outbound_call_is_set_up_from_its_definition(monkeypatch, customer_db):
+    events = []
+    session, agent, shutdown = run_fake_call(monkeypatch, OUTBOUND, events)
+
+    assert events == [(ROOM, "outbound", "call_started", {
+        "owner": "Kavita",
+        "rawUserContext": RECORD,
+        "agentDefinition": {
+            "key": "vetic_outbound", "source": "builtin", "version": None, "sha256": OUTBOUND.content_hash(),
+        },
+    })]
+    assert session.kwargs == {"turn_handling": agent_runtime.turn_handling_spec(OUTBOUND)}
+    assert set(session.handlers) == EXPECTED_HANDLERS
+    assert agent.instructions == agent_outbound.build_instructions(RECORD, "Kavita")
+    assert [t.info.name for t in agent.tools] == ["end_call", "search_knowledge_base"]
+    assert session.started_with["room"].name == ROOM
+    assert session.said == ["Good morning, am I speaking with Kavita? This is Aarya calling from Vetic."]
+
+    # The caller hangs up first: the shutdown fallback reports it, once.
+    assert len(shutdown) == 1
+    asyncio.run(shutdown[0]())
+    asyncio.run(shutdown[0]())
+    assert events[1:] == [(ROOM, "outbound", "call_ended", {"owner": "Kavita", "reason": "caller_disconnected"})]
+
+
+def test_an_inbound_call_is_set_up_from_its_definition(monkeypatch, customer_db):
+    events = []
+    session, agent, shutdown = run_fake_call(monkeypatch, INBOUND, events)
+
+    assert events == [(ROOM, "inbound", "call_started", {
+        "agentDefinition": {
+            "key": "vetic_inbound", "source": "builtin", "version": None, "sha256": INBOUND.content_hash(),
+        },
+    })]
+    assert session.kwargs == {"turn_handling": agent_runtime.turn_handling_spec(INBOUND)}
+    assert set(session.handlers) == EXPECTED_HANDLERS
+    assert agent.instructions == agent_inbound.build_instructions()
+    assert [t.info.name for t in agent.tools] == [
+        "end_call", "lookup_customer", "report_dashboard_state", "search_knowledge_base", "use_caller_id",
+    ]
+    assert session.said == ["Hello! Good morning, this is Aarya from Vetic Pet Care. How can I help you today?"]
+
+    asyncio.run(shutdown[0]())
+    _, direction, event_type, payload = events[1]
+    assert (direction, event_type) == ("inbound", "call_ended")
+    assert payload["active"] is False and payload["phase"] == "Ended"
+    assert len(events) == 2
+
+
+def test_mcp_connections_are_passed_to_the_session_only_when_there_are_some(monkeypatch, customer_db):
+    server = object()
+    session, _, _ = run_fake_call(monkeypatch, OUTBOUND, [], mcp_servers=[server])
+    assert session.kwargs["mcp_servers"] == [server]
+
+
+def test_entrypoints_can_be_handed_to_a_job_process():
+    """LiveKit passes the entrypoint to another process by reference."""
+    import pickle
+
+    import agent_worker
+
+    for module in (agent_outbound, agent_inbound, agent_worker):
+        assert pickle.loads(pickle.dumps(module.entrypoint)) is module.entrypoint

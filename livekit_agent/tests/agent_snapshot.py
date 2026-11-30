@@ -10,6 +10,9 @@ still produces exactly the same snapshot.
     python tests/agent_snapshot.py                 # print the snapshot
     python tests/agent_snapshot.py --write          # rewrite the golden file
 
+The golden file was produced with livekit-agents 1.9.0; a LiveKit release that
+renders tool schemas differently will show up here too.
+
 Only rewrite the golden file for an INTENDED change to a prompt, a tool or a
 speech setting, and re-run the eval harness (tests/eval/) when you do: the
 agents are sensitive to prompt wording.
