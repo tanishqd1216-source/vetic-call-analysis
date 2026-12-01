@@ -1,0 +1,250 @@
+{
+  "inbound": {
+    "agent_instructions_sha256": "45926161fce2e81449cf16ed3ac32ad0b260d975db918a6246dbe95c6d230dae",
+    "base_rules": {
+      "chars": 10438,
+      "sha256": "73438876b44a61852f2c44eae4c0407d6326db4f7bba94e428a60fb1fed1a92c"
+    },
+    "call_flow": {
+      "chars": 24152,
+      "sha256": "a2fb8a749c76a55e5ecb3f073ac3824af3556d7ee2c692baf77a08d5459af83b"
+    },
+    "components": {
+      "llm": {
+        "api_key": "<set>",
+        "base_url": null,
+        "model": "gpt-4o-mini"
+      },
+      "stt": {
+        "first_turn_min_speech_frames": null,
+        "flush_signal": true,
+        "high_vad_sensitivity": false,
+        "interrupt_min_speech_frames": null,
+        "language": "en-IN",
+        "min_speech_frames": null,
+        "mode": "transcribe",
+        "model": "saaras:v3",
+        "positive_speech_threshold": null,
+        "pre_speech_pad_frames": null,
+        "prompt": "yes, no, okay, sorry, Vetic pet care, mobile number, phone number, my number is, veterinary clinic, OPD consultation, doctor, pet, dog, cat, refund, feedback, reschedule, zero one two three four five six seven eight nine",
+        "start_speech_volume_threshold": null
+      },
+      "tts": {
+        "model": "bulbul:v3",
+        "output_audio_codec": "linear16",
+        "speaker": "priya",
+        "speech_sample_rate": 22050,
+        "target_language_code": "en-IN"
+      },
+      "vad": {
+        "activation_threshold": 0.85,
+        "min_silence_duration": 0.5,
+        "min_speech_duration": 0.25
+      }
+    },
+    "prompts": {
+      "call_start": {
+        "chars": 34592,
+        "sha256": "d9f67cdb5be436f5ca3a0b69f6e7d7fbae43b2bfcd57b76045196386e364b881"
+      },
+      "identified": {
+        "chars": 35052,
+        "sha256": "45926161fce2e81449cf16ed3ac32ad0b260d975db918a6246dbe95c6d230dae"
+      },
+      "name_without_record": {
+        "chars": 34716,
+        "sha256": "0eda4d6693fcc6c373eae081b4ef75fc05947ff9b8319140adddd6671b5a8ae7"
+      },
+      "record_without_name": {
+        "chars": 34928,
+        "sha256": "15dd14c8b96ca94f4e1a3a6e9a91ed2b24b609fdc4350f39bb3f7a19ad1463a4"
+      }
+    },
+    "tools": [
+      {
+        "description": "You MUST call this tool to hang up and disconnect the call when the conversation is finished. Do NOT output a goodbye message in your text, just call this tool. The tool itself will say the final goodbye to the user and then disconnect.",
+        "name": "end_call",
+        "parameters": {
+          "properties": {},
+          "title": "EndCallArgs",
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "description": "Look up the caller's account in the customer database using the registered\nmobile number they just stated. Call this immediately after the caller provides\ntheir mobile number, BEFORE asking anything else. Pass the number as digits,\nexactly as the caller said it (e.g. \"9876543210\").",
+        "name": "lookup_customer",
+        "parameters": {
+          "properties": {
+            "mobile_number": {
+              "title": "Mobile Number",
+              "type": "string"
+            }
+          },
+          "required": [
+            "mobile_number"
+          ],
+          "title": "LookupCustomerArgs",
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "description": "One-way reporting hook for an internal live ops dashboard — call this silently\nwhenever you move into a new phase of the call (Listening, Resolution Lookup,\nOffering Resolution, Wrapping Up), per the DASHBOARD REPORTING RULE. Purely for\nobservability: it has no effect on the conversation, nothing is read back from\nit, and the caller must never be told about it.",
+        "name": "report_dashboard_state",
+        "parameters": {
+          "properties": {
+            "category": {
+              "default": "",
+              "title": "Category",
+              "type": "string"
+            },
+            "phase": {
+              "title": "Phase",
+              "type": "string"
+            },
+            "resolution": {
+              "default": "",
+              "title": "Resolution",
+              "type": "string"
+            }
+          },
+          "required": [
+            "phase"
+          ],
+          "title": "ReportDashboardStateArgs",
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "description": "Search the company knowledge base for policies, pricing, and services (e.g. grooming, OPD, vaccinations). Call this BEFORE saying you don't know the answer.",
+        "name": "search_knowledge_base",
+        "parameters": {
+          "properties": {
+            "query": {
+              "title": "Query",
+              "type": "string"
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "title": "SearchKnowledgeBaseArgs",
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "description": "Call this INSTEAD of lookup_customer when the caller says to use the number\nthey're calling from (e.g. \"that's my registered number\", \"use my caller ID\",\n\"same number\") rather than speaking their mobile number aloud. Resolves the\nactual number this call is coming from and looks up their account with it —\ndo not ask them to repeat digits in this case.",
+        "name": "use_caller_id",
+        "parameters": {
+          "properties": {},
+          "title": "UseCallerIdArgs",
+          "type": "object"
+        },
+        "type": "function"
+      }
+    ]
+  },
+  "outbound": {
+    "agent_instructions_sha256": "c903bbf5e42db755f081e88db0a0dda8dc43a76e99bded2847daf89c77ec35e2",
+    "base_rules": {
+      "chars": 7192,
+      "sha256": "33f820e0814fc06a80482f332707954581bcff7688b70011568475d33748deb1"
+    },
+    "call_flow": {
+      "chars": 21461,
+      "sha256": "a24bad27ad125feebb6df8d08c1574b1392ab09790edc06e08d01d86164c3c55"
+    },
+    "components": {
+      "llm": {
+        "api_key": "<set>",
+        "base_url": null,
+        "model": "gpt-4o-mini"
+      },
+      "stt": {
+        "first_turn_min_speech_frames": null,
+        "flush_signal": true,
+        "high_vad_sensitivity": false,
+        "interrupt_min_speech_frames": null,
+        "language": "en-IN",
+        "min_speech_frames": null,
+        "mode": "transcribe",
+        "model": "saaras:v3",
+        "positive_speech_threshold": null,
+        "pre_speech_pad_frames": null,
+        "prompt": "yes, no, okay, sorry, Vetic pet care, grooming appointment, veterinary clinic, OPD consultation, doctor, pet, dog, cat, refund, feedback, reschedule",
+        "start_speech_volume_threshold": null
+      },
+      "tts": {
+        "model": "bulbul:v3",
+        "output_audio_codec": "linear16",
+        "speaker": "priya",
+        "speech_sample_rate": 22050,
+        "target_language_code": "en-IN"
+      },
+      "vad": {
+        "activation_threshold": 0.85,
+        "min_silence_duration": 0.5,
+        "min_speech_duration": 0.25
+      }
+    },
+    "prompts": {
+      "grooming": {
+        "chars": 28986,
+        "sha256": "c903bbf5e42db755f081e88db0a0dda8dc43a76e99bded2847daf89c77ec35e2"
+      },
+      "no_fields": {
+        "chars": 28838,
+        "sha256": "075cbe817c37b72186fd606ac4c453d491e9b41e3ec0d7ffb5455cab8f455dc6"
+      },
+      "no_record": {
+        "chars": 28659,
+        "sha256": "7827a0a8998da91bc28e9a67a745ac16b4bca054e42a6f4509f495841e267e37"
+      },
+      "opd": {
+        "chars": 28917,
+        "sha256": "e234164c7cfcd883f58d3f8fe6798a5cec43662a672db68370b22ea9dde67be9"
+      },
+      "other_service": {
+        "chars": 28897,
+        "sha256": "ec17032e1ebee7bfe5fc8452e802d65e77ab27081b1b4cebfff50ff3a4e4fe94"
+      },
+      "pet_name_nan": {
+        "chars": 28895,
+        "sha256": "035c626ab50311a66b897977f3050036a19eb91d7a38a9385b6b14ac3daaa176"
+      }
+    },
+    "tools": [
+      {
+        "description": "You MUST call this tool to hang up and disconnect the call when the conversation is finished. Do NOT output a goodbye message in your text, just call this tool. The tool itself will say the final goodbye to the user and then disconnect.",
+        "name": "end_call",
+        "parameters": {
+          "properties": {},
+          "title": "EndCallArgs",
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "description": "Search the company knowledge base for policies, pricing, and services (e.g. grooming, OPD, vaccinations). Call this BEFORE saying you don't know the answer.",
+        "name": "search_knowledge_base",
+        "parameters": {
+          "properties": {
+            "query": {
+              "title": "Query",
+              "type": "string"
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "title": "SearchKnowledgeBaseArgs",
+          "type": "object"
+        },
+        "type": "function"
+      }
+    ]
+  }
+}

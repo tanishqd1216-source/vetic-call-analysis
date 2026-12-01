@@ -32,3 +32,13 @@ Thumbs.db
 **/cloudflared.log
 *.log
 livekit_agent/logs/
+
+# Local database data directories — never commit (may hold customer data)
+local_pg_data/
+**/pg_data/
+
+# Runtime state and local tooling
+**/tunnel_url.txt
+livekit_agent/dashboard_state.json
+.claude/settings.local.json
+.pytest_cache/
