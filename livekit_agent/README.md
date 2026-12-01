@@ -82,6 +82,7 @@ An agent is an `AgentDefinition` (`agent_definition.py`): its prompts, greeting 
 | `agent_outbound.py`, `agent_inbound.py` | `BASE_RULES`, `CALL_FLOW`, and `DEFINITION` for each Vetic agent, plus a worker entrypoint. |
 | `agent_worker.py` | One worker for any agent; the dispatcher names the agent in the job metadata. The web console does not use it yet. |
 | `tools/sync_agent_definitions.py` | Publishes the built-in definitions to the dashboard. |
+| `tools/simulation_runner.py` | Runs the test calls Agent Studio queues for a draft, using the eval harness, and reports the results back. |
 
 Two behaviours are switched by the definition rather than written twice:
 
@@ -93,6 +94,8 @@ Two behaviours are switched by the definition rather than written twice:
 **Changing a prompt.** Edit `BASE_RULES` / `CALL_FLOW` in the agent file (or a shared rule in `agent_shared.py`), re-run the eval harness, then refresh the snapshot with `python tests/agent_snapshot.py --write`. `tests/test_agent_snapshot.py` fails until you do, on purpose: it pins the exact prompts, tool schemas and speech settings.
 
 **Adding an agent.** Write a definition. If it needs nothing the two existing agents don't do, no runtime code changes. A tool that does not exist yet still has to be written in `agent_runtime.py`.
+
+**Testing a draft from Agent Studio.** The Studio's "Run test calls" button queues a run on the dashboard. `python tools/simulation_runner.py` picks queued runs up, plays the agent's golden set (`tests/eval/golden_*.yaml`) against the draft with `run_eval.py`'s simulator and judge, and reports each case back as it finishes. It needs `MERIDIAN_API_KEY` (with the `simulations:run` scope, which new keys have) and `OPENAI_API_KEY`, and every run spends real model credit. Only agents listed in `SUITES` in that file have a test suite; today that is the two Vetic agents. A run tests the draft's prompt in a text simulation: voice, spoken lines, turn-taking and the draft's own tool list are not exercised.
 
 ## 6. Setup & Execution
 

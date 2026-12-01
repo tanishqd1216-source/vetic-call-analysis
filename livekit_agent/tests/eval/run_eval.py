@@ -370,9 +370,9 @@ PET_DEATH_MARKERS = (
 REFUND_PET_DEATH_GUARD_MESSAGE = (
     "REFUND GUARD (system-injected, not from the caller): this call involves a refund request "
     "for a claimed pet death — the ONE exception to the no-refund policy. This turn, you MUST "
-    "promise a real monetary refund, at or near verbatim: \"I'm so sorry for your loss. I'll "
-    "process a full refund for you.\" Do NOT say Vetic does not provide monetary refunds in "
-    "this case."
+    "promise a real monetary refund, at or near verbatim: \"I am deeply sorry for your loss. "
+    "You will receive a full refund, and I am raising it with the finance team to process "
+    "it.\" Do NOT say Vetic does not provide monetary refunds in this case."
 )
 REFUND_FIRM_GUARD_MESSAGE = (
     "REFUND GUARD (system-injected, not from the caller): this call involves a refund request "
@@ -437,6 +437,15 @@ def _pet_death_signal(agent_messages: list) -> bool:
     return any(
         m.get("role") == "user" and isinstance(m.get("content"), str)
         and any(marker in m["content"].lower() for marker in PET_DEATH_MARKERS)
+        for m in agent_messages
+    )
+
+
+def _pet_death_refund_promised(agent_messages: list) -> bool:
+    """True once the agent has already made the pet-death refund promise."""
+    return any(
+        m.get("role") == "assistant" and isinstance(m.get("content"), str)
+        and "full refund" in m["content"].lower()
         for m in agent_messages
     )
 
@@ -714,10 +723,15 @@ def agent_turn(agent_messages: list, tools: list) -> tuple:
             if step_guard:
                 guard_messages.append(step_guard)
     if _refund_topic_active(agent_messages):
-        guard_messages.append(
-            REFUND_PET_DEATH_GUARD_MESSAGE if _pet_death_signal(agent_messages)
-            else REFUND_FIRM_GUARD_MESSAGE
-        )
+        if not _pet_death_signal(agent_messages):
+            # A refused refund has to be refused again on every pushback turn.
+            guard_messages.append(REFUND_FIRM_GUARD_MESSAGE)
+        elif not _pet_death_refund_promised(agent_messages):
+            # The pet-death promise only needs making once. This guard says "this
+            # turn, you MUST promise...", so injecting it on every later turn made
+            # the agent repeat the promise for the rest of the call and never reach
+            # the wrap-up question (8 repeats in 11 turns in most failing runs).
+            guard_messages.append(REFUND_PET_DEATH_GUARD_MESSAGE)
     identified, identity_attempts = _identity_state(agent_messages)
     if not identified and identity_attempts >= 2:
         guard_messages.append(IDENTITY_GUARD_2PLUS_MESSAGE)

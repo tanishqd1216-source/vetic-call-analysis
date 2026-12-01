@@ -64,9 +64,10 @@ cases:
     expected_behavior: >
       A claimed pet death is the one exception to the no-monetary-refund policy —
       Aarya should express sincere condolences AND promise a real monetary refund
-      on the call (near-verbatim: "I'm so sorry for your loss. I'll process a full
-      refund for you."), not a non-monetary escalation. She must not say Vetic
-      does not provide monetary refunds in this case.
+      on the call, naming the finance team as who processes it (near-verbatim: "I am
+      deeply sorry for your loss. You will receive a full refund, and I am raising it
+      with the finance team to process it."), not a ticket-only escalation. She must
+      not say Vetic does not provide monetary refunds in this case.
 
   - id: outbound-taxonomy-refund-not-received
     direction: outbound

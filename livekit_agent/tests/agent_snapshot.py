@@ -173,6 +173,11 @@ def _snapshot_direction(direction: str, prompt_cases) -> dict:
     from livekit.plugins import openai, sarvam, silero
 
     mod = importlib.import_module(f"agent_{direction}")
+    # Importing an agent loads the checkout's .env (load_dotenv(override=True)),
+    # which can hold machine-specific speech tuning. Clear it again so the
+    # snapshot only reflects the code.
+    for name in _ENV_CLEARED:
+        os.environ.pop(name, None)
 
     prompts = {}
     for name, context_key, owner in prompt_cases:
