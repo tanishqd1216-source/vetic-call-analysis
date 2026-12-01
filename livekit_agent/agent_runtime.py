@@ -604,6 +604,10 @@ async def run_call(ctx: JobContext, resolved, mcp_servers_task: "asyncio.Future 
     # Log what the agent actually says each turn -- nothing previously recorded the
     # agent's own text anywhere (only speaking/listening state), so a script-adherence
     # question ("why didn't it do Step 1A") was unanswerable from logs alone.
+    # Each spoken line is also sent to the dashboard, which masks phone numbers and
+    # stores it for the call's transcript and automatic review.
+    transcript_seq = {"n": 0}
+
     @session.on("conversation_item_added")
     def on_conversation_item_added(event):
         item = event.item
@@ -611,6 +615,13 @@ async def run_call(ctx: JobContext, resolved, mcp_servers_task: "asyncio.Future 
         text = getattr(item, "text_content", None)
         if role and text:
             log.info(f"[transcript] {role}: {text!r}")
+            if role in ("user", "assistant"):
+                fire_event(ctx.room.name, direction, "transcript", {
+                    "seq": transcript_seq["n"],
+                    "role": role,
+                    "text": text,
+                })
+                transcript_seq["n"] += 1
 
     # Temporary diagnostics for the "agent doesn't stop talking on interruption"
     # report: log every interim/final transcript (so we can see whether STT is

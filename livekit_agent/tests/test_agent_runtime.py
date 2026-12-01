@@ -595,3 +595,26 @@ def test_entrypoints_can_be_handed_to_a_job_process():
 
     for module in (agent_outbound, agent_inbound, agent_worker):
         assert pickle.loads(pickle.dumps(module.entrypoint)) is module.entrypoint
+
+
+def test_spoken_lines_are_sent_to_the_dashboard_in_order(monkeypatch, customer_db):
+    events = []
+    session, _, _ = run_fake_call(monkeypatch, INBOUND, events)
+    on_item = session.handlers["conversation_item_added"]
+
+    def item(role, text):
+        return types.SimpleNamespace(item=types.SimpleNamespace(role=role, text_content=text))
+
+    on_item(item("assistant", "Hello, how can I help?"))
+    on_item(item("user", "My number is 9876543210."))
+    on_item(item("system", "not spoken"))
+    on_item(item("assistant", None))
+    on_item(item("assistant", "Thank you."))
+
+    lines = [(kind, payload) for _, _, kind, payload in events if kind == "transcript"]
+    assert lines == [
+        ("transcript", {"seq": 0, "role": "assistant", "text": "Hello, how can I help?"}),
+        ("transcript", {"seq": 1, "role": "user", "text": "My number is 9876543210."}),
+        ("transcript", {"seq": 2, "role": "assistant", "text": "Thank you."}),
+    ]
+    assert all(call_id == ROOM and direction == "inbound" for call_id, direction, kind, _ in events if kind == "transcript")
