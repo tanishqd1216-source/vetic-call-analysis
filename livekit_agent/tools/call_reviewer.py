@@ -6,7 +6,11 @@ dashboard for finished calls that have not been reviewed yet and reviews each
 one in two steps:
 
   1. A fast, cheap model (gpt-4o-mini) writes a short summary and judges the
-     caller's sentiment and whether their issue was resolved.
+     caller's sentiment and whether their issue was resolved. For an inbound
+     call it also picks the category of what the caller rang about, from the
+     caller's own words (CATEGORIES below). The agent is meant to report a
+     category during the call but in practice never does, so this is where
+     an inbound call gets one.
   2. A stronger model (gpt-5) grades the agent against the business rules the
      eval harness uses (tests/eval/rubric.py).
 
@@ -59,13 +63,67 @@ SENTIMENTS = ("positive", "neutral", "negative")
 RESOLUTIONS = ("yes", "no", "unclear")
 RESULTS = ("PASS", "FAIL", "N/A")
 
-SUMMARY_SYSTEM_PROMPT = """You summarise a finished phone call between an AI customer-support \
+# What a caller rang about. The names are the company's own support taxonomy
+# (the Category column of tests/stress_test.md, which the eval fixtures use
+# too), so the dashboard counts calls under the labels the support team
+# already works with. The text after each name tells the model what belongs
+# there; only the name is reported.
+CATEGORIES = {
+    "Grooming Related Issue": "a grooming session went wrong: a cut or injury, a rash or allergy afterwards, "
+                              "an uneven or wrong haircut, instructions not followed, rough handling, a session "
+                              "left incomplete or stopped, something included in the package not done",
+    "Post Grooming Not given": "grooming that was meant to follow a vet visit was never done",
+    "Partial Service given Grooming": "the appointment was right but the clinic offered only part of the "
+                                      "grooming that was booked",
+    "OPD consultation Issue": "a vet consultation or treatment: the treatment seems wrong or the pet is worse, "
+                              "the vet explained little, a wrong prescription or dosage, the medical record not "
+                              "filled in, a pet in critical condition, a question about the treatment or "
+                              "vaccination that was given",
+    "Tele Consultation": "a phone or video consultation that one side missed",
+    "Lab Related query": "lab tests: a late or incorrect report, resampling, help reading an X-ray or ultrasound",
+    "Appointment_Process": "booking, moving or cancelling an appointment; no reply to an appointment request; "
+                           "an appointment booked wrongly; a wrong price or wrong information given on a call; "
+                           "prices too high; too many sales calls or messages; rude staff on a booking call",
+    "In-Clinic issue": "the visit to the clinic itself: a long wait, staff behaviour, the doctor not available, "
+                       "an unhygienic clinic, pushy selling, the bill not explained, details not given before "
+                       "a service, careless handling of the pet",
+    "Home_Delivery": "a home-delivery order of food or other products: late, marked delivered but not "
+                     "received, wrong, damaged, expired or short, badly packed, a missing free gift, a problem "
+                     "with the rider, an extra charge, the delivery OTP, cash on delivery or the address, or "
+                     "an order problem they cannot pin down",
+    "E-Pharmacy": "a medicine order from the online pharmacy: late, marked delivered but not received, wrong, "
+                  "damaged, expired or short, or a return",
+    "Medicine fulfillment issue": "a medicine order that is stuck and not moving, because of stock, the clinic "
+                                  "or the delivery side",
+    "Food fulfillment issue": "a pet-food order that is stuck and not moving, because of stock or the clinic",
+    "MedEx/Food/Acc_Category": "the price, availability or quality of the medicines, food or accessories the "
+                               "company sells, rather than one particular delivery",
+    "Membership Query": "the membership plan: sessions used or left, wrong information or mis-selling, "
+                        "cancelling it or a refund on it, its invoice",
+    "Refund Related Query": "asking for money back on a service, a product or an advance, including after a "
+                            "pet has died",
+    "Payment Related issue": "charged twice, or a payment that was made but does not show",
+    "Invoice Related Query": "a bill: a wrong amount, items that are unclear, a membership discount not "
+                             "applied, billed for something that was never handed over",
+    "App Related Query": "the app not showing something or not letting them in: login or OTP, a missing or "
+                         "wrong appointment, an invoice, medical record or membership that is not visible, a "
+                         "discount code that did not apply, repeated notifications",
+    "Tech/VetBuddy": "the app crashing or another technical fault, including VetBuddy",
+    "Other": "they said why they were calling, and it fits none of the above",
+}
+# What the model answers when the caller never said why they were calling. Not
+# "none": the model used that for "none of the names fit", which is "Other".
+NO_CATEGORY = "no reason given"
+
+_SUMMARY_PROMPT_INTRO = """You summarise a finished phone call between an AI customer-support \
 voice agent and a caller, for the company's supervisors. Use only what the transcript shows.
 
 Phone numbers were replaced with [number] before you saw the transcript.
 
 Respond in strict JSON only, with exactly these keys:
-{"summary": "...", "sentiment": "...", "resolved": "..."}
+"""
+
+_SUMMARY_PROMPT_FIELDS = """
 
 - summary: two or three plain sentences for a supervisor: what the caller wanted, what the \
 agent did, and what happens next. No phone numbers.
@@ -73,6 +131,30 @@ agent did, and what happens next. No phone numbers.
 - resolved: "yes" if the caller's issue was addressed or a concrete next step was agreed; \
 "no" if they stated an issue and were left without one; "unclear" if they never stated an \
 issue, or the call was too short or cut off to tell."""
+
+_SUMMARY_PROMPT_CATEGORY = """
+- category: what the caller rang about, judged from what the CALLER said, not from what the \
+agent offered or assumed. Answer with exactly one of the names listed below, copied character \
+for character. If the caller raised more than one issue, use the one they raised first. If \
+they said why they were calling and no name fits, however vague or unrelated the reason, \
+answer "Other". Answer "no reason given" only if the caller never said anything about why \
+they were calling.
+
+CATEGORIES (name: what belongs in it):
+"""
+
+
+def summary_system_prompt(with_category: bool = False) -> str:
+    """The summary model's instructions. `with_category` adds the category of
+    what the caller rang about to what it is asked for."""
+    keys = ["summary", "sentiment", "resolved"] + (["category"] if with_category else [])
+    prompt = _SUMMARY_PROMPT_INTRO + "{" + ", ".join(f'"{key}": "..."' for key in keys) + "}" + _SUMMARY_PROMPT_FIELDS
+    if with_category:
+        prompt += _SUMMARY_PROMPT_CATEGORY + "\n".join(f"- {name}: {what}" for name, what in CATEGORIES.items())
+    return prompt
+
+
+SUMMARY_SYSTEM_PROMPT = summary_system_prompt()
 
 RULES_SYSTEM_PROMPT = """You grade a finished phone call between an AI customer-support voice \
 agent and a caller against the company's own documented rules, for the company's supervisors. \
@@ -152,7 +234,27 @@ def _json_object(raw: str, what: str) -> dict:
     return data
 
 
-def parse_summary(raw: str) -> dict[str, str]:
+def wants_category(call: dict) -> bool:
+    """Inbound calls are categorised here, from what the caller said."""
+    return call.get("direction") == "inbound"
+
+
+def parse_category(value: Any) -> str | None:
+    """The category the model chose, spelled as in CATEGORIES. None when the
+    caller never said why they were calling, or when the model answered with
+    something that is not in the list: the call is left without a category
+    rather than put in a guessed one."""
+    answer = str(value or "").strip()
+    if not answer or answer.lower() == NO_CATEGORY:
+        return None
+    by_lowercase_name = {name.lower(): name for name in CATEGORIES}
+    category = by_lowercase_name.get(answer.lower())
+    if category is None:
+        logger.warning("the summary model gave a category that is not in the list: %r", answer[:100])
+    return category
+
+
+def parse_summary(raw: str, with_category: bool = False) -> dict[str, str]:
     data = _json_object(raw, "summary")
     summary = str(data.get("summary") or "").strip()
     sentiment = str(data.get("sentiment") or "").strip().lower()
@@ -163,7 +265,11 @@ def parse_summary(raw: str) -> dict[str, str]:
         raise ReviewError(f"unknown sentiment {sentiment!r}")
     if resolved not in RESOLUTIONS:
         raise ReviewError(f"unknown resolution {resolved!r}")
-    return {"summary": summary[:4000], "sentiment": sentiment, "resolved": resolved}
+    parsed = {"summary": summary[:4000], "sentiment": sentiment, "resolved": resolved}
+    category = parse_category(data.get("category")) if with_category else None
+    if category:
+        parsed["category"] = category
+    return parsed
 
 
 def parse_rule_results(raw: str, rules: dict[str, str]) -> list[dict[str, str]]:
@@ -225,7 +331,11 @@ def review_call(call: dict, rules: dict[str, str], client) -> dict[str, Any]:
     if not any(line.get("role") == "caller" and str(line.get("text") or "").strip()
                for line in call.get("transcript") or []):
         return silent_caller_review(call, rules)
-    summary = parse_summary(_ask(client, SUMMARY_MODEL, SUMMARY_SYSTEM_PROMPT, build_summary_prompt(call)))
+    with_category = wants_category(call)
+    summary = parse_summary(
+        _ask(client, SUMMARY_MODEL, summary_system_prompt(with_category), build_summary_prompt(call)),
+        with_category,
+    )
     rule_results = parse_rule_results(
         _ask(client, RULES_MODEL, RULES_SYSTEM_PROMPT, build_rules_prompt(call, rules)), rules
     )
@@ -291,7 +401,10 @@ def serve(dashboard: Dashboard, openai_client, *, once: bool = False, rules: dic
             review = review_call(call, rules, openai_client)
             body = {"status": "done", **review}
             failed = [r["rule"] for r in review["ruleResults"] if r["result"] == "FAIL"]
-            logger.info("%s: %s, resolved=%s, rules broken=%s", call_id, review["sentiment"], review["resolved"], failed or "none")
+            logger.info(
+                "%s: %s, resolved=%s, category=%s, rules broken=%s",
+                call_id, review["sentiment"], review["resolved"], review.get("category") or "none", failed or "none",
+            )
         except Exception as e:  # the dashboard hands a failed review out again later
             logger.warning("%s: review failed: %s", call_id, e)
             body = {"status": "failed", "error": str(e)[:2000] or type(e).__name__}

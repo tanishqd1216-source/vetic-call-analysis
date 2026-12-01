@@ -119,6 +119,56 @@ def test_the_cheap_model_summarises_and_the_strong_model_grades():
     assert all(r["response_format"] == {"type": "json_object"} for r in model.requests)
 
 
+def reviewed(call, summary):
+    """The review reported for `call` when the summary model answers `summary`,
+    and what that model was asked."""
+    fake = FakeDashboard(queue=[call])
+    model = FakeModel([summary, GRADES])
+    reviewer.serve(dashboard_for(fake), model, once=True, rules=RULES)
+    [(_, body, _)] = fake.reports
+    return body, model.requests[0]["messages"][0]["content"]
+
+
+def test_an_inbound_call_is_categorised_from_what_the_caller_said():
+    body, asked = reviewed(CALL, {**SUMMARY, "category": "grooming related issue"})
+    # Reported spelled as in the list, whatever case the model used.
+    assert body["status"] == "done" and body["category"] == "Grooming Related Issue"
+    assert '"resolved": "...", "category": "..."}' in asked
+    assert "judged from what the CALLER said" in asked
+    assert all(f"- {name}: " in asked for name in reviewer.CATEGORIES)
+
+
+@pytest.mark.parametrize("answer", ["no reason given", "No reason given", "none", "", None, "Something the model made up"])
+def test_a_call_is_left_without_a_category_rather_than_given_a_guessed_one(answer):
+    """The caller never said why they were calling, or the model answered with
+    a name that is not in the list. The rest of the review still stands."""
+    body, _ = reviewed(CALL, {**SUMMARY, "category": answer})
+    assert body["status"] == "done" and body["sentiment"] == "positive"
+    assert "category" not in body
+
+
+def test_an_outbound_call_is_not_categorised():
+    body, asked = reviewed({**CALL, "direction": "outbound"}, {**SUMMARY, "category": "Grooming Related Issue"})
+    assert body["status"] == "done" and "category" not in body
+    assert "category" not in asked
+    assert asked == reviewer.SUMMARY_SYSTEM_PROMPT
+
+
+def test_the_category_list_is_the_support_taxonomy():
+    """Every category in the stress-test taxonomy can be chosen, under the
+    same name, so the dashboard and the eval fixtures agree. The taxonomy's
+    three test-only labels are not categories a call is filed under."""
+    import re
+
+    with open(os.path.join(ROOT, "tests", "stress_test.md"), encoding="utf-8") as f:
+        rows = re.findall(r"^\| \d+ \|[^|]*\|([^|]*)\|", f.read(), flags=re.MULTILINE)
+    taxonomy = {row.strip() for row in rows}
+    assert len(rows) == 100
+    test_only = {"Out of scope", "Unclear/Dropped call", "Home_Delivery / Payment Related issue"}
+    assert taxonomy - test_only == set(reviewer.CATEGORIES) - {"Other"}
+    assert reviewer.NO_CATEGORY not in {name.lower() for name in reviewer.CATEGORIES}
+
+
 def test_a_rule_the_model_skipped_is_recorded_as_not_graded():
     raw = json.dumps({"rule_results": [
         {"rule": "NO_ETA", "result": "fail", "reason": "Said two days."},
