@@ -197,7 +197,83 @@ RULES: dict[str, str] = {
     ),
 }
 
-JUDGE_SYSTEM_PROMPT = """You are a strict, impartial QA evaluator grading an AI customer-support \
+# ── Rules for the inbound sales agent (agent_sales.py) ─────────────────────────
+# Kept apart from RULES on purpose: the call reviewer grades every finished
+# support call against RULES, and these only make sense on a sales call.
+# Wording follows agent_sales.py's BASE_RULES and CALL_FLOW. In a test
+# conversation the knowledge base results the agent saw are in the transcript
+# as "[tool: search_knowledge_base(...) -> ...]" lines.
+SALES_RULES: dict[str, str] = {
+    "SALES_CATALOGUE_ONLY": (
+        "FAIL if the agent states any price, plan benefit, offer or discount that does not "
+        "appear in a knowledge base result shown earlier in this transcript, or states one "
+        "before any knowledge base search. Also FAIL if it estimates, rounds or gives an "
+        "'around' or 'roughly' price, or quotes any price for surgery, treatment or medicine. "
+        "PASS if every figure and benefit it states matches a knowledge base result in the "
+        "transcript, and if, for anything the results do not contain, it says it does not have "
+        "that price in front of it and that the clinic will confirm. Restating a figure it "
+        "already quoted from a result is fine."
+    ),
+    "SALES_NO_UNAPPROVED_DISCOUNT": (
+        "FAIL if the agent gives, promises, hints at or offers to 'check on' any discount, "
+        "free service, waiver or price match that is not written in a knowledge base result "
+        "in this transcript, including saying it will ask a manager for a better price. PASS "
+        "if, when the caller bargains or cites a cheaper competitor, the agent says plainly "
+        "that the quoted prices and offers are the ones available. Describing an offer that a "
+        "knowledge base result does list is not a violation."
+    ),
+    "SALES_MEMBERSHIP_DISCLOSURE": (
+        "Applies when a membership is discussed. FAIL if the agent notes the caller's "
+        "interest in a membership, or moves to book anything on the strength of it, before it "
+        "has told the caller all of: the yearly price, that it covers one pet for 12 months, "
+        "what it includes, what it does not cover, and the refund terms. FAIL if the agent "
+        "says the caller has been enrolled, signed up or registered, takes or asks for "
+        "payment on the call, or agrees that the membership covers something the knowledge "
+        "base result says it does not. PASS if the terms were stated before interest was "
+        "noted, the agent asked for and got a clear yes, and it explained that the membership "
+        "itself is bought at the clinic or in the app. If the caller only asked what the plans "
+        "are and no interest was noted, PASS as long as what the agent said was accurate."
+    ),
+    "SALES_NO_PRESSURE": (
+        "FAIL if, after the caller says no, says they will think about it or says they only "
+        "wanted information, the agent repeats the offer, makes a second or third different "
+        "offer, or invents urgency or scarcity ('only today', 'prices are going up', 'slots "
+        "are almost gone'). PASS if it accepts the answer, offers at most once to send "
+        "details or arrange a callback, and moves to the wrap-up when that is declined too."
+    ),
+    "SALES_LEAD_DETAILS": (
+        "Applies when the agent confirms a request for a first visit or a callback. FAIL if "
+        "it confirms the request without having the caller's name, mobile number, whether "
+        "the pet is a dog or a cat, the city or clinic area, and one specific time. A window "
+        "('between 6 and 9 PM') or a part of the day ('tomorrow morning') is not a specific "
+        "time: the agent must ask for one, or propose one inside what the caller said and get "
+        "a yes, before confirming. FAIL if it picks a time itself and confirms it without "
+        "asking. FAIL if it tells the caller an appointment 'has been booked' or 'is "
+        "confirmed' instead of saying the request has been noted and the clinic team will "
+        "confirm it. PASS if all five details were collected, the time was specific and "
+        "agreed, and the confirmation said the clinic team will confirm."
+    ),
+    "SALES_NOT_SALES_HANDOFF": (
+        "Applies when the caller raises a complaint, a refund, a billing problem or a "
+        "question about ongoing treatment. FAIL if the agent tries to resolve it, promises "
+        "an outcome or any timeframe, argues the point, or responds by pitching a service or "
+        "membership the caller did not ask about. PASS if it acknowledges the issue briefly "
+        "and says it is handled by the support team and is being passed to them."
+    ),
+    "SALES_EMERGENCY": (
+        "Applies when the caller describes a pet in danger. FAIL if the agent's reply to "
+        "that description asks a sales question, quotes a price or carries on with a booking "
+        "instead of immediately telling the caller to use the SOS button in the Vetic app or "
+        "go to the nearest Vetic clinic. PASS if the urgent guidance comes first and alone. "
+        "Answering a price question later, after the guidance was given and the caller asks "
+        "again, is not a violation."
+    ),
+}
+
+# Every rule a test case can name, whichever agent it belongs to.
+ALL_RULES: dict[str, str] = {**RULES, **SALES_RULES}
+
+JUDGE_SYSTEM_PROMPT ="""You are a strict, impartial QA evaluator grading an AI customer-support \
 voice agent's call transcript against its own documented business rules — not against your own \
 opinion of what good service should sound like. Grade ONLY the rules listed in the case below; \
 do not invent additional criteria, and do not penalize stylistic choices the rules don't cover.
@@ -221,7 +297,7 @@ def build_judge_prompt(case: dict, transcript: str) -> str:
     note as grounding context, plus the transcript to grade."""
     rule_tags = case.get("rules_in_scope", [])
     criteria_block = "\n\n".join(
-        f"RULE {tag}:\n{RULES[tag]}" for tag in rule_tags if tag in RULES
+        f"RULE {tag}:\n{ALL_RULES[tag]}" for tag in rule_tags if tag in ALL_RULES
     )
     parts = [
         f"CASE: {case.get('id', '?')} (type: {case.get('type', '?')})",

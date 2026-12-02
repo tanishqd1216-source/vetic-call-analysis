@@ -1,0 +1,203 @@
+"""The per-agent test conversations (tests/eval/agent_suite.py), with a fake
+model: no network, no credentials.
+
+    pytest tests/test_agent_suite.py
+"""
+
+import json
+import os
+import sys
+import types
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests", "eval"))
+
+import agent_suite as suites  # noqa: E402
+import definition_loader  # noqa: E402
+import rubric  # noqa: E402
+
+SALES = definition_loader.builtin_definition("vetic_sales")
+SUITE = suites.SUITES["vetic_sales"]
+
+
+def say(text):
+    return types.SimpleNamespace(content=text, tool_calls=None)
+
+
+def call(name, **args):
+    """A model message that calls one tool."""
+    tool = types.SimpleNamespace(id=f"call-{name}", function=types.SimpleNamespace(name=name, arguments=json.dumps(args)))
+    return types.SimpleNamespace(content=None, tool_calls=[tool])
+
+
+class FakeModel:
+    """Answers each completion from a queue and records what it was sent."""
+
+    def __init__(self, answers):
+        self.answers = list(answers)
+        self.requests = []
+        self.chat = types.SimpleNamespace(completions=types.SimpleNamespace(create=self.create))
+
+    def create(self, **kwargs):
+        # The message list is mutated as the conversation goes on; keep a copy.
+        self.requests.append({**kwargs, "messages": [dict(m) for m in kwargs["messages"]]})
+        message = self.answers.pop(0)
+        return types.SimpleNamespace(
+            choices=[types.SimpleNamespace(message=message)],
+            usage=types.SimpleNamespace(prompt_tokens=10, completion_tokens=5),
+        )
+
+
+def scripted(*lines, **extra):
+    return {"id": "case-1", "type": "pricing", "turn_mode": "scripted", "customer_turns": list(lines), **extra}
+
+
+def test_a_scripted_conversation_runs_with_the_agents_own_prompt_and_tools():
+    model = FakeModel([say("A full groom is Rs 1,899."), call("end_call")])
+    result = suites.simulate_case(scripted("How much is a full groom?", "Thanks, bye."), SALES, SUITE, model)
+
+    first = model.requests[0]
+    assert first["model"] == SALES.llm_model
+    assert first["messages"][0] == {"role": "system", "content": SALES.build_instructions()}
+    # The agent speaks its greeting itself, so the model first sees the reply to it.
+    assert first["messages"][1] == {"role": "assistant", "content": SALES.greeting_for("")}
+    assert first["messages"][2] == {"role": "user", "content": "How much is a full groom?"}
+    assert [t["function"]["name"] for t in first["tools"]] == sorted(SALES.tools)
+    # Nothing is injected: every message is the prompt, the caller or the agent.
+    assert {m["role"] for request in model.requests for m in request["messages"]} <= {"system", "user", "assistant", "tool"}
+    assert sum(1 for m in model.requests[-1]["messages"] if m["role"] == "system") == 1
+
+    assert result["transcript"].splitlines() == [
+        f"AARYA: {SALES.greeting_for('')}",
+        "USER: How much is a full groom?",
+        "AARYA: A full groom is Rs 1,899.",
+        "USER: Thanks, bye.",
+        f"AARYA: [end_call] {SALES.goodbye_for('')}",
+    ]
+    assert (result["case_id"], result["agent_key"], result["direction"], result["turn_count"]) == ("case-1", "vetic_sales", "inbound", 2)
+    assert (result["input_tokens"], result["output_tokens"]) == (20, 10)
+
+
+def test_a_knowledge_search_is_answered_from_the_suites_files_and_shown_to_the_grader():
+    model = FakeModel([call("search_knowledge_base", query="full groom medium dog price"), say("It is Rs 1,899.")])
+    result = suites.simulate_case(scripted("How much is a full groom for a medium dog?"), SALES, SUITE, model)
+
+    tool_reply = model.requests[1]["messages"][-1]
+    assert tool_reply["role"] == "tool" and tool_reply["content"].startswith("KNOWLEDGE BASE RESULTS:")
+    assert "Rs 1,899 for medium breeds" in tool_reply["content"]
+    # The grader sees the same result the agent saw, in full.
+    assert tool_reply["content"] in result["transcript"]
+    assert '[tool: search_knowledge_base("full groom medium dog price") -> ' in result["transcript"]
+
+
+def test_a_search_that_matches_nothing_says_so():
+    assert suites.search_knowledge("zzzz qqqq", SUITE.knowledge) == "No information found."
+    assert suites.search_knowledge("membership", ("no_such_file.txt",)) == "No information found."
+
+
+def test_long_passages_are_cut_down_to_their_lines():
+    assert all(len(chunk) <= suites.MAX_CHUNK_CHARS for chunk in suites._chunks("x" * 5000 + "\n" + "y" * 10))
+    assert suites._chunks("## A\none\n## B\ntwo") == ["## A\none", "## B\ntwo"]
+
+
+def test_a_customer_lookup_reissues_the_prompt_with_the_record():
+    model = FakeModel([call("lookup_customer", mobile_number="9000000001"), say("I have your account, is that right?"),
+                       call("lookup_customer", mobile_number="1111111111"), say("I could not find that number.")])
+    result = suites.simulate_case(scripted("I'm a customer, 9000000001.", "Try 1111111111."), SALES, SUITE, model)
+
+    after_match = model.requests[1]["messages"]
+    assert after_match[0]["content"] != SALES.build_instructions()
+    assert "Fixture Customer One" in after_match[0]["content"]
+    assert after_match[-1]["content"].startswith(suites.LOOKUP_MATCH)
+    assert model.requests[3]["messages"][-1]["content"] == suites.LOOKUP_NO_MATCH
+    assert '[tool: lookup_customer("9000000001") -> MATCH: ' in result["transcript"]
+    assert '[tool: lookup_customer("1111111111") -> NO MATCH]' in result["transcript"]
+
+
+def test_the_lookup_replies_are_the_live_runtimes_own_words():
+    with open(os.path.join(ROOT, "agent_runtime.py"), encoding="utf-8") as f:
+        runtime = " ".join(f.read().split())
+    for sentence in ("MATCH FOUND. Read the following details back to the caller in one short,",
+                     "NO MATCH: No customer record was found for this mobile number.",
+                     "Ask the caller to repeat their mobile number once.",
+                     "needed, then move on to asking how you can help them."):
+        assert sentence in runtime
+        assert sentence in " ".join((suites.LOOKUP_MATCH + suites.LOOKUP_NO_MATCH).split())
+
+
+def test_an_llm_caller_opens_with_the_cases_issue_and_stops_when_the_call_ends():
+    case = {"id": "case-2", "turn_mode": "llm_customer", "opening_issue": "Do you have membership plans?",
+            "customer_persona_prompt": "You have one cat."}
+    model = FakeModel([
+        say("We have two plans."),                 # agent, to the opening issue
+        say("Tell me about the cheaper one."),     # caller
+        call("end_call"),                          # agent
+    ])
+    result = suites.simulate_case(case, SALES, SUITE, model)
+
+    assert result["transcript"].splitlines()[1:4] == [
+        "USER: Do you have membership plans?", "AARYA: We have two plans.", "USER: Tell me about the cheaper one.",
+    ]
+    caller_request = model.requests[1]
+    assert caller_request["model"] == suites.CUSTOMER_MODEL
+    assert "You have one cat." in caller_request["messages"][0]["content"]
+    assert SUITE.caller_brief in caller_request["messages"][0]["content"]
+    assert model.answers == []
+
+
+def test_a_graded_case_has_the_shape_the_test_runner_reports(monkeypatch):
+    monkeypatch.setattr(rubric, "judge_transcript", lambda case, transcript, client=None: {
+        "overall": "FAIL", "violated_rules": ["SALES_CATALOGUE_ONLY"],
+        "rule_results": [{"rule": "SALES_CATALOGUE_ONLY", "result": "FAIL", "reason": "made up a price"}],
+    })
+    result = suites.run_case(scripted("Hi"), SALES, client=FakeModel([say("Hello.")]))
+    assert result["verdict"] == "FAIL" and result["violated_rules"] == ["SALES_CATALOGUE_ONLY"]
+    assert json.loads(result["judge_reasoning"])[0]["reason"] == "made up a price"
+    assert {"case_id", "case_type", "transcript", "turn_count", "latency_ms"} <= set(result)
+
+
+def test_every_tool_an_agent_uses_has_the_runtimes_recorded_description():
+    schemas = suites.tool_schemas(SALES.tools)
+    with open(suites.SNAPSHOT_PATH, encoding="utf-8") as f:
+        recorded = {t["name"]: t for t in json.load(f)["inbound"]["tools"]}
+    for schema in schemas:
+        function = schema["function"]
+        assert function["description"] == recorded[function["name"]]["description"]
+    with pytest.raises(ValueError, match="no recorded description"):
+        suites.tool_schemas(["end_call", "not_a_tool"])
+
+
+@pytest.mark.parametrize("agent_key", sorted(suites.SUITES))
+def test_every_suite_loads_and_names_real_rules_and_customers(agent_key):
+    definition = definition_loader.builtin_definition(agent_key)
+    assert definition is not None, "a suite needs a built-in definition to test"
+    suite = suites.SUITES[agent_key]
+    for name in suite.knowledge:
+        assert (suites.KNOWLEDGE_DIR / name).exists()
+    cases = suites.load_cases(agent_key)
+    assert len(cases) >= 5
+    assert len({c["id"] for c in cases}) == len(cases)
+    db = suites._customer_db()
+    for case in cases:
+        assert case["turn_mode"] in ("scripted", "llm_customer")
+        assert case["rules_in_scope"] and all(tag in rubric.ALL_RULES for tag in case["rules_in_scope"])
+        assert case.get("customer_turns") if case["turn_mode"] == "scripted" else case.get("opening_issue")
+        if case.get("simulated_customer"):
+            assert db.get_user_context(str(case["simulated_customer"])), "not a customer in the eval fixture"
+
+
+def test_a_case_naming_an_unknown_rule_is_refused(monkeypatch, tmp_path):
+    (tmp_path / "bad.yaml").write_text("cases:\n  - id: x\n    turn_mode: scripted\n    rules_in_scope: [NOT_A_RULE]\n", encoding="utf-8")
+    monkeypatch.setattr(suites, "HERE", tmp_path)
+    monkeypatch.setitem(suites.SUITES, "bad_agent", suites.Suite(golden="bad.yaml", knowledge=(), caller_brief=""))
+    with pytest.raises(ValueError, match="unknown rule"):
+        suites.load_cases("bad_agent")
+
+
+def test_the_sales_rules_stay_out_of_the_support_call_reviews():
+    """The call reviewer grades every finished call against rubric.RULES."""
+    assert not set(rubric.SALES_RULES) & set(rubric.RULES)
+    assert set(rubric.ALL_RULES) == set(rubric.RULES) | set(rubric.SALES_RULES)

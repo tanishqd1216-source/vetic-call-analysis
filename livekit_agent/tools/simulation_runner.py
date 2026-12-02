@@ -18,8 +18,10 @@ What a run does and does not test:
   draft says. Customer records come from the synthetic eval fixture.
 - It is a text simulation. Voice, the spoken greeting and goodbye lines and
   turn-taking are not exercised.
-- The simulated agent uses the harness's own tool set and guards, not the
-  draft's tool list.
+- For the two support agents the simulated agent uses the harness's own tool
+  set and guards, not the draft's tool list. Every other agent is played by
+  tests/eval/agent_suite.py with the draft's own prompt and tools and nothing
+  added, which is closer to a real call.
 - Several cases flip between pass and fail from run to run, so compare a draft
   against a run of the live version rather than reading one score in isolation.
 """
@@ -49,7 +51,10 @@ POLL_SECONDS = 5.0
 REQUEST_TIMEOUT_SECONDS = 20.0
 DEFAULT_WORKERS = 4
 
-# Which golden set tests which agent. An agent without an entry has no test
+# Which golden set tests which agent. The two support agents are tested by the
+# eval harness (tests/eval/run_eval.py), by call direction. Every other agent
+# has its suite in tests/eval/agent_suite.py, which plays a conversation the
+# way a call runs, with nothing injected. An agent in neither has no test
 # suite yet; its runs are failed with a message saying so.
 SUITES = {
     "vetic_outbound": "outbound",
@@ -119,6 +124,16 @@ def load_harness():
     return run_eval
 
 
+def load_agent_suites():
+    """tests/eval/agent_suite.py, imported on first use."""
+    eval_dir = os.path.join(AGENT_DIR, "tests", "eval")
+    if eval_dir not in sys.path:
+        sys.path.insert(0, eval_dir)
+    import agent_suite
+
+    return agent_suite
+
+
 def use_draft_prompt(harness, definition: AgentDefinition) -> None:
     """Make the harness build each case's system prompt from the draft, with the
     draft's own assembler, instead of from the prompts in this repository."""
@@ -153,8 +168,13 @@ def case_report(result: dict) -> dict:
     }
 
 
-def _run_case(harness, case: dict, direction: str, definition: AgentDefinition) -> dict:
+def _run_case(harness, case: dict, direction: str, definition: AgentDefinition, suites=None) -> dict:
+    """One case. With `suites` the case belongs to an agent_suite.py suite and
+    is played against the draft definition as a whole; otherwise it is a
+    support-agent case and goes through the eval harness."""
     try:
+        if suites is not None:
+            return suites.run_case(case, definition)
         return harness.run_case(case, direction, definition.prompt.base_rules, definition.prompt.call_flow)
     except Exception as e:  # one broken case must not sink the run
         return {
@@ -164,7 +184,8 @@ def _run_case(harness, case: dict, direction: str, definition: AgentDefinition) 
         }
 
 
-def serve_run(dashboard: Dashboard, run: dict, harness=None, workers: int = DEFAULT_WORKERS) -> str:
+def serve_run(dashboard: Dashboard, run: dict, harness=None, workers: int = DEFAULT_WORKERS,
+              suites_module=None) -> str:
     """Plays one claimed run to the end. Returns how it ended:
     "completed", "failed" (reported to the dashboard) or "stopped" (cancelled)."""
     run_id = run["id"]
@@ -179,32 +200,49 @@ def serve_run(dashboard: Dashboard, run: dict, harness=None, workers: int = DEFA
         return "failed"
 
     direction = SUITES.get(agent_key or "")
+    suites = None
     if direction is None:
-        return fail(f"There is no test suite for the agent '{agent_key}' yet.")
+        try:
+            suites = suites_module or load_agent_suites()
+        except Exception as e:
+            return fail(f"The test suites could not be loaded: {e}")
+        if (agent_key or "") not in suites.SUITES:
+            return fail(f"There is no test suite for the agent '{agent_key}' yet.")
     try:
         definition = AgentDefinition.from_dict(run["definition"])
     except DefinitionError as e:
         return fail(f"The draft is not a definition this runner can run: {e}")
-    if definition.direction != direction:
+    if suites is not None:
+        direction = definition.direction
+    elif definition.direction != direction:
         return fail(
             f"The draft is an {definition.direction} agent, but the test suite for "
             f"'{agent_key}' is for {direction} calls."
         )
 
     try:
-        harness = harness or load_harness()
-        cases = select_cases(harness, direction, run.get("caseIds") or [], run.get("caseLimit"))
+        if suites is not None:
+            cases = suites.load_cases(agent_key)
+            wanted = set(run.get("caseIds") or [])
+            if wanted:
+                cases = [c for c in cases if c["id"] in wanted]
+            if run.get("caseLimit"):
+                cases = cases[: run["caseLimit"]]
+        else:
+            harness = harness or load_harness()
+            cases = select_cases(harness, direction, run.get("caseIds") or [], run.get("caseLimit"))
     except Exception as e:
         return fail(f"The test suite could not be loaded: {e}")
     if not cases:
         return fail("None of the requested test cases exist in this agent's suite.")
 
-    use_draft_prompt(harness, definition)
+    if suites is None:
+        use_draft_prompt(harness, definition)
     logger.info("run %s: %d %s cases for %s", run_id, len(cases), direction, agent_key)
     try:
         dashboard.progress(run_id, len(cases))
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-            pending = [pool.submit(_run_case, harness, case, direction, definition) for case in cases]
+            pending = [pool.submit(_run_case, harness, case, direction, definition, suites) for case in cases]
             try:
                 for future in concurrent.futures.as_completed(pending):
                     result = future.result()

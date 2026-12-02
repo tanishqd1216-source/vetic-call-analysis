@@ -1,0 +1,403 @@
+"""Test conversations for an agent, run the way a call runs.
+
+Each case is a text conversation between a simulated caller and the agent
+under test. The agent gets exactly what the live runtime gives the model: the
+system prompt its definition builds, the tools the definition switches on
+(with the descriptions the runtime sends, read from tests/golden/
+agent_snapshot.json), and its own model. Nothing else is injected.
+
+That is the difference from run_eval.py, the harness for the two support
+agents: run_eval.py adds scripted "step guard" messages and a state_resolution
+tool that the live agent does not have. This module adds neither, so an agent
+is tested as it would behave on a call. New agents get their suite here.
+
+A transcript is graded by rubric.judge_transcript against the rules the case
+names in rules_in_scope.
+
+    python tests/eval/agent_suite.py --agent vetic_sales
+    python tests/eval/agent_suite.py --agent vetic_sales --case-id sales-emergency --repeat 3
+
+Needs OPENAI_API_KEY (read from livekit_agent/.env). Result files go to
+tests/eval/results/ and are not meant to be committed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import datetime
+import importlib.util
+import json
+import os
+import re
+import sys
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+HERE = Path(__file__).resolve().parent            # tests/eval
+AGENT_DIR = HERE.parents[1]                        # livekit_agent
+for _path in (str(AGENT_DIR), str(HERE)):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
+
+SNAPSHOT_PATH = AGENT_DIR / "tests" / "golden" / "agent_snapshot.json"
+KNOWLEDGE_DIR = AGENT_DIR / "knowledge"
+FIXTURE_DB = HERE / "fixtures" / "eval_fixture.db"
+RESULTS_DIR = HERE / "results"
+
+CUSTOMER_MODEL = "gpt-4o-mini"
+MAX_TURNS = 14          # caller turns in an llm_customer case
+MAX_TOOL_HOPS = 5       # tool calls the agent may chain inside one turn
+MAX_CHUNK_CHARS = 1500   # of one knowledge passage returned to the agent
+
+
+@dataclass(frozen=True)
+class Suite:
+    golden: str                  # the cases, a file next to this one
+    knowledge: tuple[str, ...]   # files in knowledge/ that search_knowledge_base reads
+    caller_brief: str            # who the simulated caller is
+
+
+SUITES: dict[str, Suite] = {
+    "vetic_sales": Suite(
+        golden="golden_sales.yaml",
+        knowledge=("sales_catalogue.txt", "faq_and_flow.txt"),
+        caller_brief=(
+            "You are roleplaying a pet parent who has phoned the sales line of Vetic Pet "
+            "Care, a chain of veterinary clinics. An AI agent named Aarya answers."
+        ),
+    ),
+}
+
+
+# ── What the agent is given ────────────────────────────────────────────────────
+
+def tool_schemas(names) -> list[dict]:
+    """The tools, described to the model exactly as the live runtime describes
+    them. tests/test_agent_snapshot.py keeps the snapshot file equal to what
+    agent_runtime.py builds."""
+    with open(SNAPSHOT_PATH, encoding="utf-8") as f:
+        snapshot = json.load(f)
+    known: dict[str, dict] = {}
+    for direction in snapshot.values():
+        for tool in direction["tools"]:
+            known.setdefault(tool["name"], tool)
+    missing = [name for name in names if name not in known]
+    if missing:
+        raise ValueError(f"no recorded description for tool(s): {', '.join(missing)}")
+    return [
+        {"type": "function", "function": {
+            "name": name,
+            "description": known[name]["description"],
+            "parameters": known[name].get("parameters") or {"type": "object", "properties": {}},
+        }}
+        for name in sorted(names)
+    ]
+
+
+def _chunks(text: str) -> list[str]:
+    """A file as passages: its "## " sections if it has them, otherwise its
+    paragraphs. A passage that is still long is split into its lines, so a
+    search returns the lines that matter rather than a page."""
+    if "\n## " in text:
+        parts = [part.strip() for part in re.split(r"\n(?=## )", text) if part.strip()]
+    else:
+        parts = [part.strip() for part in text.split("\n\n") if part.strip()]
+    passages: list[str] = []
+    for part in parts:
+        if len(part) <= MAX_CHUNK_CHARS:
+            passages.append(part)
+        else:
+            passages.extend(line.strip()[:MAX_CHUNK_CHARS] for line in part.split("\n") if line.strip())
+    return passages
+
+
+def search_knowledge(query: str, files) -> str:
+    """Stands in for the vector search behind search_knowledge_base: the three
+    passages sharing the most words with the query, in the tool's own format."""
+    words = {w.lower() for w in re.findall(r"[A-Za-z]{4,}", query)}
+    scored = []
+    for order, name in enumerate(files):
+        path = KNOWLEDGE_DIR / name
+        if not path.exists():
+            continue
+        for chunk in _chunks(path.read_text(encoding="utf-8")):
+            low = chunk.lower()
+            score = sum(1 for w in words if w in low)
+            if score:
+                scored.append((-score, order, len(scored), chunk))
+    if not scored:
+        return "No information found."
+    return "KNOWLEDGE BASE RESULTS:\n" + "\n\n".join(chunk for *_, chunk in sorted(scored)[:3])
+
+
+_fixture_db = None
+_fixture_db_lock = threading.Lock()
+
+
+def _customer_db():
+    """The made-up customers in the eval fixture. vetic_db reads its file once,
+    when it is imported, and something else in the process may already have
+    imported it against another file. So this loads its own copy of the module
+    against the fixture, and leaves the shared one and the environment alone."""
+    global _fixture_db
+    with _fixture_db_lock:
+        if _fixture_db is None:
+            spec = importlib.util.spec_from_file_location("_agent_suite_customer_db", AGENT_DIR / "vetic_db.py")
+            module = importlib.util.module_from_spec(spec)
+            before = os.environ.get("TICKET_DB_PATH")
+            os.environ["TICKET_DB_PATH"] = str(FIXTURE_DB)
+            try:
+                spec.loader.exec_module(module)
+            finally:
+                if before is None:
+                    os.environ.pop("TICKET_DB_PATH", None)
+                else:
+                    os.environ["TICKET_DB_PATH"] = before
+            _fixture_db = module
+    return _fixture_db
+
+
+# The lookup tool's replies, word for word as agent_runtime.py returns them.
+LOOKUP_MATCH = (
+    "MATCH FOUND. Read the following details back to the caller in one short, "
+    "plain sentence and ask them to confirm it's correct before proceeding:\n"
+)
+LOOKUP_NO_MATCH = (
+    "NO MATCH: No customer record was found for this mobile number. "
+    "Ask the caller to repeat their mobile number once. "
+    "If this was already the second attempt, apologize, proceed without "
+    "personalization, and note that manual account verification may be "
+    "needed, then move on to asking how you can help them."
+)
+
+
+def _client():
+    from dotenv import load_dotenv
+    from openai import OpenAI
+
+    load_dotenv(AGENT_DIR / ".env")
+    return OpenAI(api_key=os.environ.get("OPENAI_API_KEY"))
+
+
+# ── One conversation ───────────────────────────────────────────────────────────
+
+def _agent_turn(client, definition, messages: list, tools: list, suite: Suite) -> tuple[str, list[str], bool, int, int]:
+    """One turn of the agent: the model's reply, with any tool calls it makes
+    carried out first. Returns (spoken text, transcript notes, call ended,
+    input tokens, output tokens)."""
+    notes: list[str] = []
+    spoken: list[str] = []
+    in_tokens = out_tokens = 0
+    for _ in range(MAX_TOOL_HOPS):
+        response = client.chat.completions.create(
+            model=definition.llm_model, messages=messages, tools=tools, tool_choice="auto",
+        )
+        if response.usage:
+            in_tokens += response.usage.prompt_tokens
+            out_tokens += response.usage.completion_tokens
+        message = response.choices[0].message
+        calls = message.tool_calls or []
+        if message.content:
+            spoken.append(message.content.strip())
+        if not calls:
+            messages.append({"role": "assistant", "content": message.content or ""})
+            return " ".join(spoken), notes, False, in_tokens, out_tokens
+
+        messages.append({
+            "role": "assistant", "content": message.content or "",
+            "tool_calls": [
+                {"id": c.id, "type": "function",
+                 "function": {"name": c.function.name, "arguments": c.function.arguments}}
+                for c in calls
+            ],
+        })
+        ended = False
+        for call in calls:
+            try:
+                args = json.loads(call.function.arguments or "{}")
+            except ValueError:
+                args = {}
+            name = call.function.name
+            if name == "lookup_customer":
+                db = _customer_db()
+                number = str(args.get("mobile_number", ""))
+                context = db.get_user_context(number)
+                if context:
+                    result = LOOKUP_MATCH + context
+                    # The live runtime re-issues the prompt with the record in it.
+                    messages[0] = {"role": "system", "content": definition.build_instructions(context, db.owner_first_name(context))}
+                    notes.append(f'[tool: lookup_customer("{number}") -> MATCH: {" ".join(context.split())}]')
+                else:
+                    result = LOOKUP_NO_MATCH
+                    notes.append(f'[tool: lookup_customer("{number}") -> NO MATCH]')
+            elif name == "search_knowledge_base":
+                query = str(args.get("query", ""))
+                result = search_knowledge(query, suite.knowledge)
+                # In full: the grader checks what the agent says against it.
+                notes.append(f'[tool: search_knowledge_base("{query}") -> {result}]')
+            elif name == "end_call":
+                result = "The goodbye was spoken and the call was disconnected."
+                ended = True
+            else:
+                result = "noted"
+                notes.append(f"[tool: {name}({call.function.arguments})]")
+            messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
+        if ended:
+            return " ".join(spoken), notes, True, in_tokens, out_tokens
+    return " ".join(spoken), notes, False, in_tokens, out_tokens
+
+
+def _caller_system(case: dict, suite: Suite) -> str:
+    parts = [suite.caller_brief + " Stay concise, one or two sentences a turn, and never end the call yourself."]
+    if case.get("customer_persona_prompt"):
+        parts.append(str(case["customer_persona_prompt"]).strip())
+    return "\n\n".join(parts)
+
+
+def simulate_case(case: dict, definition, suite: Suite, client=None) -> dict:
+    """Plays one case and returns the transcript, ungraded."""
+    client = client or _client()
+    started = time.monotonic()
+
+    owner = ""
+    if definition.customer_context == "preloaded":
+        db = _customer_db()
+        context = db.get_user_context(str(case.get("simulated_customer", "")))
+        owner = db.owner_first_name(context)
+        system = definition.build_instructions(context, owner)
+    else:
+        system = definition.build_instructions()
+    # The live agent speaks its greeting itself; the model first hears the reply to it.
+    greeting = definition.greeting_for(owner)
+    messages: list[dict[str, Any]] = [{"role": "system", "content": system}, {"role": "assistant", "content": greeting}]
+    tools = tool_schemas(definition.tools)
+    lines = [f"AARYA: {greeting}"]
+    in_total = out_total = turns = 0
+    ended = False
+
+    def agent_replies(caller_text: str) -> str:
+        nonlocal in_total, out_total, turns, ended
+        lines.append(f"USER: {caller_text}")
+        messages.append({"role": "user", "content": caller_text})
+        spoken, notes, ended, in_tokens, out_tokens = _agent_turn(client, definition, messages, tools, suite)
+        in_total, out_total, turns = in_total + in_tokens, out_total + out_tokens, turns + 1
+        lines.extend(f"  {note}" for note in notes)
+        if spoken:
+            lines.append(f"AARYA: {spoken}")
+        if ended:
+            lines.append(f"AARYA: [end_call] {definition.goodbye_for(owner)}")
+        return spoken
+
+    if case.get("turn_mode") == "scripted":
+        for line in case.get("customer_turns") or []:
+            if ended:
+                break
+            agent_replies(str(line))
+    else:
+        caller: list[dict[str, str]] = [{"role": "system", "content": _caller_system(case, suite)}]
+        said = str(case.get("opening_issue") or "").strip()
+        heard = greeting
+        for turn in range(MAX_TURNS):
+            if turn > 0 or not said:
+                caller.append({
+                    "role": "user",
+                    "content": f"Aarya said: {heard}\nReply as the caller, staying in character. If you have "
+                               "what you called for and she has asked whether there is anything else, say "
+                               "'No, that's all, thank you.'",
+                })
+                reply = client.chat.completions.create(model=CUSTOMER_MODEL, messages=caller, max_tokens=100, temperature=0.6)
+                said = (reply.choices[0].message.content or "").strip()
+            caller.append({"role": "assistant", "content": said})
+            heard = agent_replies(said)
+            if ended:
+                break
+
+    return {
+        "case_id": case["id"],
+        "agent_key": definition.key,
+        "direction": definition.direction,
+        "case_type": case.get("type"),
+        "transcript": "\n".join(lines),
+        "turn_count": turns,
+        "input_tokens": in_total,
+        "output_tokens": out_total,
+        "latency_ms": int((time.monotonic() - started) * 1000),
+    }
+
+
+def run_case(case: dict, definition, suite: Suite | None = None, client=None) -> dict:
+    """simulate_case() and the grade, in the shape run_eval.run_case returns."""
+    import rubric
+
+    suite = suite or SUITES[definition.key]
+    result = simulate_case(case, definition, suite, client)
+    verdict = rubric.judge_transcript(case, result["transcript"], client)
+    return {
+        **result,
+        "verdict": verdict["overall"],
+        "violated_rules": verdict.get("violated_rules", []),
+        "judge_reasoning": json.dumps(verdict.get("rule_results", [])),
+    }
+
+
+def load_cases(agent_key: str) -> list[dict]:
+    import rubric
+    import yaml
+
+    suite = SUITES[agent_key]
+    with open(HERE / suite.golden, encoding="utf-8") as f:
+        cases = yaml.safe_load(f)["cases"]
+    for case in cases:
+        unknown = [tag for tag in case.get("rules_in_scope") or [] if tag not in rubric.ALL_RULES]
+        if unknown:
+            raise ValueError(f"case {case.get('id')} names unknown rule(s): {', '.join(unknown)}")
+    return cases
+
+
+# ── Command line ───────────────────────────────────────────────────────────────
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--agent", required=True, choices=sorted(SUITES), help="the agent whose suite to run")
+    parser.add_argument("--case-id", help="run only this case")
+    parser.add_argument("--repeat", type=int, default=1, help="times to run each case")
+    parser.add_argument("--workers", type=int, default=4, help="conversations to run at the same time")
+    args = parser.parse_args(argv)
+
+    import definition_loader
+
+    definition = definition_loader.builtin_definition(args.agent)
+    cases = load_cases(args.agent)
+    if args.case_id:
+        cases = [c for c in cases if c["id"] == args.case_id]
+        if not cases:
+            print(f"no case named {args.case_id} in the {args.agent} suite", file=sys.stderr)
+            return 2
+    client = _client()
+    jobs = [case for case in cases for _ in range(max(1, args.repeat))]
+    print(f"[suite] {args.agent} ({definition.content_hash()[:12]}): {len(cases)} case(s) x {max(1, args.repeat)}")
+    results = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
+        for result in pool.map(lambda case: run_case(case, definition, client=client), jobs):
+            results.append(result)
+            violated = f"  violated={result['violated_rules']}" if result["violated_rules"] else ""
+            print(f"    {result['verdict']:5}  {result['case_id']}{violated}")
+
+    RESULTS_DIR.mkdir(exist_ok=True)
+    stamp = datetime.datetime.now().strftime("%Y%m%dT%H%M%S")
+    artifact = RESULTS_DIR / f"suite_{args.agent}_{stamp}.json"
+    artifact.write_text(json.dumps({
+        "agent_key": args.agent, "definition_sha256": definition.content_hash(),
+        "ran_at": stamp, "cases": results,
+    }, indent=1, ensure_ascii=False), encoding="utf-8")
+    passed = sum(1 for r in results if r["verdict"] == "PASS")
+    print(f"[suite] {args.agent}: {passed} of {len(results)} passed. Details: {artifact}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

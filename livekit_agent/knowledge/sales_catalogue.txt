@@ -1,0 +1,45 @@
+# Vetic — Sales Catalogue (SAMPLE FIGURES)
+
+*Every price, plan and offer in this file is made up for the demo. Replace it with the live price list before the sales agent talks to real callers. The sales agent may quote only what is written here.*
+
+## 1. First visit
+
+- **First consultation (OPD), dog or cat:** Rs 499 at any clinic. Includes a full physical check by a vet.
+- **First-visit offer:** the first grooming session is 20 percent off when booked together with a first consultation. One per pet. Cannot be combined with a membership discount.
+- **What to bring:** any earlier vaccination card or medical records.
+
+## 2. Grooming
+
+- **Bath and blow dry:** Rs 799 for small breeds and cats, Rs 1,099 for medium breeds, Rs 1,399 for large breeds.
+- **Full groom (bath, haircut, nail trim, ear cleaning):** Rs 1,499 for small breeds and cats, Rs 1,899 for medium breeds, Rs 2,399 for large breeds.
+- **Medicated bath:** Rs 300 on top of the bath price, only when a vet has advised it.
+- Every grooming session includes a basic health check by clinic staff.
+- Grooming is done at the clinic. There is no at-home grooming.
+
+## 3. Vaccination and preventive care
+
+- **Vaccination visit:** Rs 299 consultation plus the vaccine at its printed price. The vaccine price depends on the vaccine and is confirmed at the clinic.
+- **Deworming:** from Rs 149, by weight.
+- **Annual health check package:** Rs 2,499. Includes one consultation, a blood panel and a dental check.
+
+## 4. Membership plans
+
+All memberships are for one pet, are valid for 12 months from the date of purchase, and do not renew automatically. A membership cannot be transferred to another pet. The fee is not refundable once any benefit has been used; before any benefit is used it can be cancelled within 7 days for a full refund.
+
+- **Vetic Care (Rs 2,999 a year):** 4 free consultations, 10 percent off grooming, 10 percent off vaccines, priority booking.
+- **Vetic Care Plus (Rs 5,999 a year):** unlimited consultations, 6 free bath and blow dry sessions, 15 percent off full grooms and vaccines, one free annual health check, priority booking.
+- Membership discounts apply to services, not to medicines, food or accessories.
+- Membership does not cover surgery, in-patient care, emergency care or lab tests beyond the annual health check.
+
+## 5. Booking
+
+- A first visit can be booked on this call for any clinic. The clinic team confirms the slot.
+- Clinics are open seven days a week. Standard booking hours are 9 AM to 9 PM.
+- A membership is purchased at the clinic or in the Vetic app, not on the phone. The sales agent can note the caller's interest and book a first visit; payment is never taken on a call.
+
+## 6. What sales cannot do
+
+- No discount, free service or price match beyond what is written above.
+- No surgery, treatment or medicine prices. Those are quoted by the clinic after the vet has seen the pet.
+- No medical advice. A caller describing symptoms is offered a consultation.
+- Complaints, refunds and billing problems belong to the support team, not sales.

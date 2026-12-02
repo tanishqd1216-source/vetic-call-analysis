@@ -229,7 +229,58 @@ def test_a_refused_key_is_a_clear_error(status, message):
 def test_every_builtin_agent_has_a_suite():
     import definition_loader
 
-    assert set(runner.SUITES) == set(definition_loader.BUILTIN_MODULES)
+    suites = runner.load_agent_suites()
+    assert set(runner.SUITES) | set(suites.SUITES) == set(definition_loader.BUILTIN_MODULES)
+    assert not set(runner.SUITES) & set(suites.SUITES)
+
+
+def sales_draft() -> dict:
+    return definition(key="vetic_sales", direction="inbound", customer_context="lookup",
+                      tools=["end_call", "lookup_customer", "search_knowledge_base"])
+
+
+def fake_suites(case_ids=("s-1", "s-2", "s-3")):
+    """Stands in for tests/eval/agent_suite.py."""
+    played = []
+
+    def run_case(case, definition):
+        played.append((case["id"], definition.key, definition.prompt.base_rules))
+        return {"case_id": case["id"], "direction": definition.direction, "case_type": "pricing",
+                "verdict": "PASS", "violated_rules": [], "judge_reasoning": "[]",
+                "transcript": "AARYA: Hello.", "turn_count": 2, "latency_ms": 5}
+
+    return types.SimpleNamespace(
+        SUITES={"vetic_sales": object()},
+        load_cases=lambda agent_key: [{"id": i} for i in case_ids],
+        run_case=run_case, played=played,
+    )
+
+
+def test_an_agent_with_its_own_suite_is_played_from_the_draft_without_the_harness():
+    fake = FakeDashboard()
+    harness = fake_harness()
+    suites = fake_suites()
+    run = claimed(agentKey="vetic_sales", definition=sales_draft())
+
+    assert runner.serve_run(dashboard_for(fake), run, harness=harness, workers=1, suites_module=suites) == "completed"
+
+    assert [c[0] for c in suites.played] == ["s-1", "s-2", "s-3"]
+    # The draft itself is what was played, not the built-in definition.
+    assert {c[1:] for c in suites.played} == {("vetic_sales", "DRAFT RULES")}
+    assert harness.seen == []
+    assert fake.sent("/progress") == [{"totalCases": 3}]
+    assert {c["caseId"] for c in fake.sent("/cases")} == {"s-1", "s-2", "s-3"}
+    assert fake.sent("/finish") == [{"status": "completed"}]
+
+
+def test_case_ids_and_case_limit_narrow_an_agents_own_suite():
+    fake = FakeDashboard()
+    suites = fake_suites()
+    runner.serve_run(dashboard_for(fake), claimed(agentKey="vetic_sales", definition=sales_draft(), caseIds=["s-3", "nope"]),
+                     workers=1, suites_module=suites)
+    runner.serve_run(dashboard_for(fake), claimed(agentKey="vetic_sales", definition=sales_draft(), caseLimit=1),
+                     workers=1, suites_module=suites)
+    assert [c[0] for c in suites.played] == ["s-3", "s-1"]
 
 
 def test_credentials_are_fixed_when_the_runner_starts(monkeypatch):
