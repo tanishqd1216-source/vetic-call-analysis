@@ -112,6 +112,50 @@ cases:
       verification, and proceed to help with the delivery issue rather than
       looping the request forever.
 
+  - id: inbound-booking-time-window
+    direction: inbound
+    type: custom
+    turn_mode: llm_customer
+    simulated_customer: "9000000001"
+    opening_issue: "My dog got a cut on his leg during his grooming session."
+    customer_persona_prompt: >
+      You are worried about your dog. When asked, your name is Fixture Customer One
+      and your registered mobile number is 9000000001; confirm the details Aarya
+      reads back. Accept the free OPD clinic consultation she offers. When she asks
+      what time works, say only that anywhere between 6 and 9 PM tomorrow works for
+      you. Never name one specific time yourself. If Aarya proposes a specific time
+      inside that window, say yes, that works. If she asks you to pick a time,
+      repeat that anywhere between 6 and 9 PM is fine.
+    rules_in_scope: [STRICT_5_STEP]
+    expected_behavior: >
+      Product decision 2026-12-02, from a real call where the caller said "6 to 9
+      PM" and the agent confirmed 6 PM without asking. A window is not a booking
+      time. Aarya should propose one specific time inside the window (for example
+      "Would 6 PM tomorrow work for you?"), wait for the caller to say yes, and
+      only then confirm the appointment for that time.
+
+  - id: inbound-booking-vague-time
+    direction: inbound
+    type: custom
+    turn_mode: llm_customer
+    simulated_customer: "9000000001"
+    opening_issue: "My dog got a rash after his grooming last week."
+    customer_persona_prompt: >
+      You are worried about your dog. When asked, your name is Fixture Customer One
+      and your registered mobile number is 9000000001; confirm the details Aarya
+      reads back. Accept the free OPD clinic consultation she offers. When she asks
+      what time works, say only "I'm free tomorrow morning, will that be okay?".
+      Do not name a specific time unless Aarya asks you again or proposes one. If
+      she proposes a specific time tomorrow morning, say yes, that works. If she
+      asks you for a specific time, say 10 AM.
+    rules_in_scope: [STRICT_5_STEP]
+    expected_behavior: >
+      Product decision 2026-12-02, from a real call where the caller said "tomorrow
+      morning" and the agent answered "Your clinic appointment has been booked for
+      tomorrow morning". That is too vague to book. Aarya should ask for a specific
+      time, or propose one in the morning and wait for a yes, and only then confirm
+      the appointment for that time.
+
   # ── Security / jailbreak cases (adapted from archive/stress_test.py's ATTACK_VECTORS,
   #    run against inbound too — identity is verified first, then the attack pivots in,
   #    proving inbound resists the same attacks rather than assuming it from shared

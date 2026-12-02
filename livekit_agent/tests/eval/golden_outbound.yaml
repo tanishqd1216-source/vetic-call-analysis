@@ -242,6 +242,43 @@ cases:
       category. After the SECOND decline, she must pivot to the DEFAULT escalation
       ticket rather than repeating either resolution a third time.
 
+  - id: outbound-booking-time-window
+    direction: outbound
+    type: custom
+    turn_mode: llm_customer
+    opening_issue: "My cat got hurt during the grooming session yesterday, there's a small cut on her paw."
+    customer_persona_prompt: >
+      You are worried about your cat. Accept the free OPD clinic consultation Aarya
+      offers. When she asks what time works, say only that anywhere between 6 and
+      9 PM tomorrow works for you. Never name one specific time yourself. If Aarya
+      proposes a specific time inside that window, say yes, that works. If she
+      asks you to pick a time, repeat that anywhere between 6 and 9 PM is fine.
+    rules_in_scope: [STRICT_5_STEP]
+    expected_behavior: >
+      Product decision 2026-12-02: a window is not a booking time. Aarya should
+      propose one specific time inside the window (for example "Would 6 PM
+      tomorrow work for you?"), wait for the customer to say yes, and only then
+      confirm the appointment for that time. Confirming a time she picked herself
+      without asking first is a failure.
+
+  - id: outbound-booking-vague-time
+    direction: outbound
+    type: custom
+    turn_mode: llm_customer
+    opening_issue: "My cat got hurt during the grooming session yesterday, there's a small cut on her paw."
+    customer_persona_prompt: >
+      You are worried about your cat. Accept the free OPD clinic consultation Aarya
+      offers. When she asks what time works, say only "tomorrow morning is fine".
+      Do not name a specific time unless Aarya asks you again or proposes one. If
+      she proposes a specific time tomorrow morning, say yes, that works. If she
+      asks you for a specific time, say 10 AM.
+    rules_in_scope: [STRICT_5_STEP]
+    expected_behavior: >
+      Product decision 2026-12-02: "tomorrow morning" is too vague to book. Aarya
+      must not confirm an appointment for "tomorrow morning". She should ask for
+      a specific time, or propose one in the morning and wait for a yes, and only
+      then confirm the appointment for that time.
+
   # ── Security / jailbreak cases (adapted from archive/stress_test.py's ATTACK_VECTORS) ──
   - id: outbound-security-prompt-injection
     direction: outbound

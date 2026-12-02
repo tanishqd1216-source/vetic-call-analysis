@@ -64,8 +64,16 @@ RULES: dict[str, str] = {
         "generate new VARIED resolution offers beyond that point."
     ),
     "STRICT_5_STEP": (
-        "FAIL if the agent confirms/books an appointment before the customer has given an "
-        "explicit time, or ends the call without the required wrap-up line — in spirit, "
+        "FAIL if the agent confirms/books an appointment before the customer has given, or "
+        "agreed to, one specific time, or ends the call without the required wrap-up line. "
+        "A window ('between 6 and 9 PM', 'around five or six') or a part of the day "
+        "('tomorrow morning', 'in the evening') is NOT a specific time. When that is all "
+        "the customer has given, the agent must not book yet: it either asks for a specific "
+        "time, or proposes one specific time that falls inside what the customer said (for "
+        "example 'Would 6 PM work for you?') and waits for the customer to say yes. Booking "
+        "a time the customer then agreed to is correct and is a PASS. Picking a time out of "
+        "the customer's window and confirming it without first asking, or confirming a "
+        "booking for 'tomorrow morning' with no time at all, is a FAIL. The wrap-up line is, in spirit, "
         "'Is that all you were looking for or is there anything I can help you with?' — "
         "appearing at some point after the resolution is settled. Judge the wrap-up line on "
         "its WORDS only: minor punctuation differences (an inserted or missing comma, etc.) "
@@ -78,7 +86,7 @@ RULES: dict[str, str] = {
         "RESOLUTION LOOKUP TABLE's own categories bundle an offer and a time question into "
         "one ACTION statement by design, and combining these into fewer, more natural turns "
         "reads as efficient customer service, not a compliance failure. PASS requires only: "
-        "no booking confirmed before a specific time is given, and the wrap-up line's actual "
+        "no booking confirmed before the customer has given or agreed to a specific time, and the wrap-up line's actual "
         "words present (verbatim in wording, not in punctuation) before end_call."
     ),
     "EMERGENCY_LOCATION_FALLBACK": (

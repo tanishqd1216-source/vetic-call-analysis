@@ -252,8 +252,13 @@ EXACT_WRAP_UP_AFTER_COMBINED_MESSAGE = (
     f"\"{EXACT_WRAP_UP_LINE}\""
 )
 STEP45_GUARD_MESSAGE = (
-    "STEP GUARD (system-injected): your previous turn asked the customer for a time. If they "
-    "just gave one in their latest message, this turn confirm the booking ONLY — do not include "
+    "STEP GUARD (system-injected): you asked the customer for a time and no booking has been "
+    "confirmed yet. Only one specific clock time that the customer gave or agreed to can be "
+    "booked. If so far they have given only a window ('between 6 and 9 PM') or a part of the "
+    "day ('tomorrow morning'), do NOT confirm anything this turn: propose ONE specific time "
+    "inside what they said and ask if it works (e.g. 'Would 6 PM tomorrow work for you?'), and "
+    "nothing else. If they have given one specific time, or just said yes to the specific time "
+    "you proposed, this turn confirm the booking for that time ONLY — do not include "
     "the wrap-up question in this same turn. Save it for your NEXT turn, and when you do ask it, "
     f"use EXACTLY this sentence, word for word, no paraphrasing: \"{EXACT_WRAP_UP_LINE}\""
 )
