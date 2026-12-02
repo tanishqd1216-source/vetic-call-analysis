@@ -1,7 +1,7 @@
 # LiveKit Vetic voice agent — Sarvam STT + TTS, gpt-4o-mini LLM (via livekit-plugins-openai).
 # The three LiveKit packages stop below 1.9.1: that release (2026-12-02) does not resolve
-# with the rest of this file, and pip then spends 20+ minutes trying older versions
-# before the image build gives up. Lift the cap once 1.9.1 or later installs cleanly.
+# with the rest of this file, so pip tries older versions one at a time and the image
+# build ran 20+ minutes without finishing. Lift the cap once 1.9.1 or later installs cleanly.
 livekit-agents[openai,mcp]>=1.2,<1.9.1   # mcp extra: CRM/MCP connections loaded by integrations_loader.py
 livekit-plugins-sarvam>=1.2,<1.9.1
 livekit-plugins-silero>=1.2,<1.9.1   # VAD; imported by both agents but was never listed here
