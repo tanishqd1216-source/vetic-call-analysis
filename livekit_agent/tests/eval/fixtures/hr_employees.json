@@ -1,0 +1,43 @@
+{
+  "about": "Made-up employees, for the HR helpdesk agent's test conversations. Keyed by registered mobile number.",
+  "header": "EMPLOYEE RECORD (the caller's own record). Read out only what they ask for:",
+  "name_field": "Employee name",
+  "records": {
+    "9000000301": {
+      "Employee name": "Deepa Menon",
+      "Employee ID": "VT-TEST-301",
+      "Role": "Veterinary nurse",
+      "Clinic": "Test Clinic - HSR Layout",
+      "Reporting manager": "Clinic Manager, HSR Layout",
+      "Date of joining": "2024-03-11",
+      "Casual leave balance": "4 days",
+      "Sick leave balance": "7 days",
+      "Earned leave balance": "21.5 days",
+      "Latest payslip": "November 2026, available in the HR portal"
+    },
+    "9000000302": {
+      "Employee name": "Vikram Shetty",
+      "Employee ID": "VT-TEST-302",
+      "Role": "Groomer",
+      "Clinic": "Test Clinic - Koramangala",
+      "Reporting manager": "Clinic Manager, Koramangala",
+      "Date of joining": "2026-08-17",
+      "Casual leave balance": "2 days",
+      "Sick leave balance": "9 days",
+      "Earned leave balance": "0 days (on probation)",
+      "Latest payslip": "November 2026, available in the HR portal"
+    },
+    "9000000303": {
+      "Employee name": "Ritu Agarwal",
+      "Employee ID": "VT-TEST-303",
+      "Role": "Front desk executive",
+      "Clinic": "Test Clinic - Whitefield",
+      "Reporting manager": "Clinic Manager, Whitefield",
+      "Date of joining": "2025-01-06",
+      "Casual leave balance": "0 days",
+      "Sick leave balance": "3 days",
+      "Earned leave balance": "12 days",
+      "Latest payslip": "November 2026, available in the HR portal"
+    }
+  }
+}

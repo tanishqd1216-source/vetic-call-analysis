@@ -1,0 +1,29 @@
+# Vetic — New Member Guide (SAMPLE)
+
+*Written for the demo. The steps and details here are made up and have to be checked against the real app and process before the onboarding agent talks to real members. Plan prices, benefits and refund terms are in sales_catalogue.txt, not here.*
+
+## 1. Setting up the Vetic app
+
+- Download the Vetic app from the App Store or Google Play.
+- Sign in with the mobile number you gave at the clinic. You will get a one-time password by SMS.
+- Your pet's profile and your membership appear automatically once you sign in with that number.
+- If the membership does not show in the app, the clinic team can link it. The onboarding agent passes this on; it cannot link it.
+
+## 2. Using your membership benefits
+
+- Benefits are applied automatically at billing when you visit a clinic. You do not need a code.
+- Free consultations and free grooming sessions are counted per membership year. The app shows how many are left under Membership.
+- Priority booking: members see earlier slots in the app when choosing a time.
+- Benefits are for the one pet named on the membership.
+
+## 3. Booking a visit
+
+- In the app: choose the service, choose the clinic and a time, and confirm.
+- On a call: the agent can take a request for a visit. The clinic team confirms the slot.
+- Clinics are open seven days a week. Standard booking hours are 9 AM to 9 PM.
+
+## 4. If something is not right
+
+- Questions about a bill or a charge: the support team.
+- Cancelling a membership or asking for a refund: the billing team. The terms are in the membership section of the catalogue.
+- A pet in danger: the SOS button in the app, or the nearest clinic.

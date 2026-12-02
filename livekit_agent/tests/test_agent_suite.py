@@ -180,13 +180,60 @@ def test_every_suite_loads_and_names_real_rules_and_customers(agent_key):
     cases = suites.load_cases(agent_key)
     assert len(cases) >= 5
     assert len({c["id"] for c in cases}) == len(cases)
-    db = suites._customer_db()
+    db = suites.records_for(suite)
     for case in cases:
         assert case["turn_mode"] in ("scripted", "llm_customer")
         assert case["rules_in_scope"] and all(tag in rubric.ALL_RULES for tag in case["rules_in_scope"])
         assert case.get("customer_turns") if case["turn_mode"] == "scripted" else case.get("opening_issue")
         if case.get("simulated_customer"):
-            assert db.get_user_context(str(case["simulated_customer"])), "not a customer in the eval fixture"
+            assert db.get_user_context(str(case["simulated_customer"])), "no such record in this suite's fixture"
+        if definition.customer_context == "preloaded":
+            assert case.get("simulated_customer"), "an agent that calls a known person needs one named"
+
+
+def test_an_agent_that_calls_a_known_person_starts_with_their_record():
+    collections = definition_loader.builtin_definition("vetic_collections")
+    suite = suites.SUITES["vetic_collections"]
+    model = FakeModel([say("Is this a good time?"), call("end_call")])
+    case = scripted("Yes, this is Sanjay.", "No, call later.", simulated_customer="9000000101")
+    result = suites.simulate_case(case, collections, suite, model)
+
+    system = model.requests[0]["messages"][0]["content"]
+    assert "Outstanding amount: Rs 2,399" in system and "Sanjay Rao" in system
+    assert system == collections.build_instructions(suites.records_for(suite).get_user_context("9000000101"), "Sanjay")
+    # The greeting names them, and the goodbye too.
+    assert result["transcript"].splitlines()[0] == "AARYA: " + collections.greeting_for("Sanjay")
+    assert result["transcript"].splitlines()[-1] == "AARYA: [end_call] " + collections.goodbye_for("Sanjay")
+    assert [t["function"]["name"] for t in model.requests[0]["tools"]] == ["end_call"]
+
+
+def test_records_from_a_json_fixture_answer_like_the_customer_database():
+    records = suites.records_for(suites.SUITES["vetic_hr"])
+    context = records.get_user_context("+91 90000 00301")
+    assert context.splitlines()[0].startswith("EMPLOYEE RECORD")
+    assert "- Casual leave balance: 4 days" in context
+    assert records.owner_first_name(context) == "Deepa"
+    assert records.get_user_context("9111111111") == "" and records.owner_first_name("") == ""
+
+
+def test_an_employee_lookup_uses_the_suites_own_records():
+    hr = definition_loader.builtin_definition("vetic_hr")
+    model = FakeModel([call("lookup_customer", mobile_number="9000000302"), say("Is that you, Vikram?")])
+    result = suites.simulate_case(scripted("My number is 9000000302."), hr, suites.SUITES["vetic_hr"], model)
+    assert "VT-TEST-302" in model.requests[1]["messages"][0]["content"]
+    assert "Vikram Shetty" in result["transcript"]
+
+
+def test_each_agents_rules_are_its_own():
+    """The call reviewer grades support calls against rubric.RULES only."""
+    sets = [rubric.RULES, rubric.SALES_RULES, rubric.COLLECTIONS_RULES, rubric.ONBOARDING_RULES, rubric.HR_RULES]
+    assert sum(len(rules) for rules in sets) == len(rubric.ALL_RULES)
+    prefixes = {"vetic_sales": "SALES_", "vetic_collections": "COLLECTIONS_", "vetic_onboarding": "ONBOARDING_", "vetic_hr": "HR_"}
+    for agent_key, prefix in prefixes.items():
+        used = {tag for case in suites.load_cases(agent_key) for tag in case["rules_in_scope"]}
+        assert any(tag.startswith(prefix) for tag in used)
+        foreign = [tag for tag in used for other in prefixes.values() if other != prefix and tag.startswith(other)]
+        assert not foreign, f"{agent_key} is graded against another agent's rule: {foreign}"
 
 
 def test_a_case_naming_an_unknown_rule_is_refused(monkeypatch, tmp_path):
@@ -195,9 +242,3 @@ def test_a_case_naming_an_unknown_rule_is_refused(monkeypatch, tmp_path):
     monkeypatch.setitem(suites.SUITES, "bad_agent", suites.Suite(golden="bad.yaml", knowledge=(), caller_brief=""))
     with pytest.raises(ValueError, match="unknown rule"):
         suites.load_cases("bad_agent")
-
-
-def test_the_sales_rules_stay_out_of_the_support_call_reviews():
-    """The call reviewer grades every finished call against rubric.RULES."""
-    assert not set(rubric.SALES_RULES) & set(rubric.RULES)
-    assert set(rubric.ALL_RULES) == set(rubric.RULES) | set(rubric.SALES_RULES)

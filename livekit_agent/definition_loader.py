@@ -40,6 +40,9 @@ BUILTIN_MODULES = {
     "vetic_outbound": "agent_outbound",
     "vetic_inbound": "agent_inbound",
     "vetic_sales": "agent_sales",
+    "vetic_collections": "agent_collections",
+    "vetic_onboarding": "agent_onboarding",
+    "vetic_hr": "agent_hr",
 }
 
 _warned: set[str] = set()

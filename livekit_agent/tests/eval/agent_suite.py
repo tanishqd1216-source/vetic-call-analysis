@@ -59,6 +59,9 @@ class Suite:
     golden: str                  # the cases, a file next to this one
     knowledge: tuple[str, ...]   # files in knowledge/ that search_knowledge_base reads
     caller_brief: str            # who the simulated caller is
+    # The records the agent works from: a JSON file in fixtures/, or None for
+    # the made-up customers in the eval fixture database.
+    records: str | None = None
 
 
 SUITES: dict[str, Suite] = {
@@ -69,6 +72,34 @@ SUITES: dict[str, Suite] = {
             "You are roleplaying a pet parent who has phoned the sales line of Vetic Pet "
             "Care, a chain of veterinary clinics. An AI agent named Aarya answers."
         ),
+    ),
+    "vetic_collections": Suite(
+        golden="golden_collections.yaml",
+        knowledge=(),
+        caller_brief=(
+            "You are roleplaying a person who has just picked up a phone call. The caller "
+            "is an AI agent named Aarya from Vetic Pet Care, a chain of veterinary clinics."
+        ),
+        records="collections_accounts.json",
+    ),
+    "vetic_onboarding": Suite(
+        golden="golden_onboarding.yaml",
+        knowledge=("sales_catalogue.txt", "onboarding_guide.txt"),
+        caller_brief=(
+            "You are roleplaying a person who has just picked up a phone call. The caller "
+            "is an AI agent named Aarya from Vetic Pet Care, a chain of veterinary clinics."
+        ),
+        records="onboarding_members.json",
+    ),
+    "vetic_hr": Suite(
+        golden="golden_hr.yaml",
+        knowledge=("hr_policies.txt",),
+        caller_brief=(
+            "You are roleplaying an employee of Vetic Pet Care, a chain of veterinary "
+            "clinics, who has phoned the company's internal HR helpdesk. An AI agent named "
+            "Aarya answers."
+        ),
+        records="hr_employees.json",
     ),
 }
 
@@ -161,6 +192,39 @@ def _customer_db():
     return _fixture_db
 
 
+class JsonRecords:
+    """Made-up records from a JSON file in fixtures/, behind the two calls the
+    agents' customer database answers: the record for a mobile number, as the
+    block of text that goes into the prompt, and the first name in it."""
+
+    def __init__(self, path: Path):
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        self._header = data["header"]
+        self._name_field = data["name_field"]
+        self._records = data["records"]
+
+    def get_user_context(self, identifier) -> str:
+        digits = re.sub(r"\D", "", str(identifier))[-10:]
+        record = self._records.get(digits)
+        if not record:
+            return ""
+        return self._header + "\n" + "\n".join(f"- {field}: {value}" for field, value in record.items())
+
+    def owner_first_name(self, context: str) -> str:
+        for line in (context or "").splitlines():
+            if line.startswith(f"- {self._name_field}:"):
+                return line.split(":", 1)[1].strip().split(" ")[0]
+        return ""
+
+
+def records_for(suite: Suite):
+    """Where this suite's agent finds the person it is talking to."""
+    if suite.records:
+        return JsonRecords(HERE / "fixtures" / suite.records)
+    return _customer_db()
+
+
 # The lookup tool's replies, word for word as agent_runtime.py returns them.
 LOOKUP_MATCH = (
     "MATCH FOUND. Read the following details back to the caller in one short, "
@@ -223,7 +287,7 @@ def _agent_turn(client, definition, messages: list, tools: list, suite: Suite) -
                 args = {}
             name = call.function.name
             if name == "lookup_customer":
-                db = _customer_db()
+                db = records_for(suite)
                 number = str(args.get("mobile_number", ""))
                 context = db.get_user_context(number)
                 if context:
@@ -265,7 +329,7 @@ def simulate_case(case: dict, definition, suite: Suite, client=None) -> dict:
 
     owner = ""
     if definition.customer_context == "preloaded":
-        db = _customer_db()
+        db = records_for(suite)
         context = db.get_user_context(str(case.get("simulated_customer", "")))
         owner = db.owner_first_name(context)
         system = definition.build_instructions(context, owner)

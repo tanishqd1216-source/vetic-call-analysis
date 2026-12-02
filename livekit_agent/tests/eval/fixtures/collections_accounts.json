@@ -1,0 +1,40 @@
+{
+  "about": "Made-up customers with an overdue payment, for the collections agent's test conversations. Keyed by mobile number.",
+  "header": "CUSTOMER RECORD ON FILE (the person you are calling). Everything here is private to this customer:",
+  "name_field": "Customer name",
+  "records": {
+    "9000000101": {
+      "Customer name": "Sanjay Rao",
+      "Pet name": "Coco",
+      "Clinic": "Test Clinic - HSR Layout",
+      "City": "Bengaluru",
+      "Outstanding amount": "Rs 2,399",
+      "What it was for": "Full groom on 2026-10-18",
+      "Invoice": "INV-TEST-4101",
+      "Due date": "2026-11-02",
+      "Days overdue": "31"
+    },
+    "9000000102": {
+      "Customer name": "Priya Nair",
+      "Pet name": "Simba",
+      "Clinic": "Test Clinic - Koramangala",
+      "City": "Bengaluru",
+      "Outstanding amount": "Rs 5,999",
+      "What it was for": "Vetic Care Plus membership bought on 2026-10-05",
+      "Invoice": "INV-TEST-4102",
+      "Due date": "2026-10-20",
+      "Days overdue": "44"
+    },
+    "9000000103": {
+      "Customer name": "Imran Sheikh",
+      "Pet name": "Bolt",
+      "Clinic": "Test Clinic - Whitefield",
+      "City": "Bengaluru",
+      "Outstanding amount": "Rs 1,248",
+      "What it was for": "Consultation and vaccination on 2026-11-09",
+      "Invoice": "INV-TEST-4103",
+      "Due date": "2026-11-16",
+      "Days overdue": "17"
+    }
+  }
+}
