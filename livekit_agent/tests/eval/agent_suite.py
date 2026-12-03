@@ -261,6 +261,12 @@ def _tool_call(call) -> dict:
     return llm_provider.tool_call_message(call)
 
 
+def _allowance(name: str, plain: int) -> int:
+    import llm_provider
+
+    return llm_provider.reply_allowance(name, plain)
+
+
 def _options(name: str) -> dict:
     import llm_provider
 
@@ -393,7 +399,7 @@ def simulate_case(case: dict, definition, suite: Suite, client=None) -> dict:
                 reply = client.chat.completions.create(
                     model=_model(CUSTOMER_MODEL), messages=caller, temperature=0.6,
                     # A model that thinks first spends part of this on thinking.
-                    max_tokens=100 if not _options(CUSTOMER_MODEL) else 400, **_options(CUSTOMER_MODEL),
+                    max_tokens=_allowance(CUSTOMER_MODEL, 100), **_options(CUSTOMER_MODEL),
                 )
                 said = (reply.choices[0].message.content or "").strip()
             caller.append({"role": "assistant", "content": said})

@@ -225,6 +225,9 @@ def build_llm(model: str = "gpt-4o-mini"):
     # llm_provider.py): an OpenAI model name from the agent's definition is
     # swapped for GROQ_LLM_MODEL, and the Headroom proxy is not used.
     #
+    # LLM_PROVIDER=bedrock works the same way, against Amazon Bedrock's
+    # OpenAI-compatible address (Amazon's Ergo model by default).
+    #
     # With LLM_PROVIDER=gemini the model is Google's, through LiveKit's Google
     # plugin (livekit-plugins-google), which speaks Gemini's own API.
     import llm_provider
@@ -242,7 +245,7 @@ def build_llm(model: str = "gpt-4o-mini"):
 
     from livekit.plugins import openai
 
-    if llm_provider.provider() == "groq":
+    if llm_provider.provider() != "openai":
         return openai.LLM(
             model=llm_provider.resolve_model(model),
             api_key=llm_provider.api_key(),

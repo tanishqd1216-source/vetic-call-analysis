@@ -63,8 +63,8 @@ CUSTOMER_MODEL = llm_provider.resolve_model("gpt-4o-mini")  # simulated customer
 # Extra request settings for those models (how long a thinking model thinks).
 MODEL_OPTIONS = llm_provider.request_options("gpt-4o-mini")
 # A model that thinks first spends part of its allowance on thinking.
-AGENT_MAX_TOKENS = 150 if not MODEL_OPTIONS else 600
-CUSTOMER_MAX_TOKENS = 100 if not MODEL_OPTIONS else 400
+AGENT_MAX_TOKENS = llm_provider.reply_allowance("gpt-4o-mini", 150)
+CUSTOMER_MAX_TOKENS = llm_provider.reply_allowance("gpt-4o-mini", 100)
 MAX_TURNS = 10                    # llm_customer cap; scripted cases are bounded by their own list
 DEFAULT_OUTBOUND_CUSTOMER = "9000000001"  # fixture identity used when a case doesn't set one
 

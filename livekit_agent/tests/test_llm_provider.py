@@ -12,7 +12,8 @@ import llm_provider  # noqa: E402
 SETTINGS = (
     "LLM_PROVIDER", "OPENAI_API_KEY", "GROQ_API_KEY", "GROK", "GROQ_BASE_URL", "GROQ_LLM_MODEL", "GROQ_STRONG_MODEL",
     "GROQ_REASONING_EFFORT", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_BASE_URL", "GEMINI_LLM_MODEL",
-    "GEMINI_STRONG_MODEL", "GEMINI_REASONING_EFFORT",
+    "GEMINI_STRONG_MODEL", "GEMINI_REASONING_EFFORT", "AWS_BEARER_TOKEN_BEDROCK", "BEDROCK_REGION", "AWS_REGION",
+    "AWS_DEFAULT_REGION", "BEDROCK_BASE_URL", "BEDROCK_LLM_MODEL", "BEDROCK_STRONG_MODEL", "BEDROCK_REASONING_EFFORT",
 )
 
 
@@ -105,6 +106,52 @@ def test_the_live_agent_uses_the_google_plugin_for_gemini(monkeypatch):
     built = agent_shared.build_llm("gpt-4o-mini")
     assert isinstance(built, google.LLM)
     assert built.model == llm_provider.DEFAULT_GEMINI_MODEL
+
+
+def test_bedrock_points_at_the_region_and_asks_for_ergo(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "bedrock")
+    assert llm_provider.api_key() is None
+    assert llm_provider.api_key_name() == "AWS_BEARER_TOKEN_BEDROCK"
+    monkeypatch.setenv("AWS_BEARER_TOKEN_BEDROCK", "bedrock-key")
+    assert llm_provider.api_key() == "bedrock-key"
+    assert llm_provider.base_url() == "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1"
+    # The project's own setting wins over AWS's general ones.
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "eu-west-1")
+    assert llm_provider.base_url() == "https://bedrock-runtime.eu-west-1.amazonaws.com/openai/v1"
+    monkeypatch.setenv("BEDROCK_REGION", "ap-south-1")
+    assert llm_provider.base_url() == "https://bedrock-runtime.ap-south-1.amazonaws.com/openai/v1"
+    # Ergo is reached through an inference profile, never the bare model id.
+    assert llm_provider.resolve_model("gpt-4o-mini") == "global.amazon.ergo-1.0"
+    assert llm_provider.resolve_model("gpt-5") == "global.amazon.ergo-1.0"
+    assert llm_provider.request_options("gpt-4o-mini") == {"reasoning_effort": "low"}
+    assert llm_provider.request_options("gpt-5") == {}
+    # Its thinking comes out of the reply allowance, which must stay large.
+    assert llm_provider.reply_allowance("gpt-4o-mini", 150) == 8192
+    monkeypatch.setenv("BEDROCK_LLM_MODEL", "us.amazon.ergo-1.0")
+    assert llm_provider.resolve_model("gpt-4o-mini") == "us.amazon.ergo-1.0"
+
+
+def test_a_thinking_model_gets_a_larger_reply_allowance(monkeypatch):
+    assert llm_provider.reply_allowance("gpt-4o-mini", 150) == 150
+    monkeypatch.setenv("LLM_PROVIDER", "groq")
+    assert llm_provider.reply_allowance("gpt-4o-mini", 150) == 600
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    assert llm_provider.reply_allowance("gpt-4o-mini", 100) == 400
+    # A model that does not think keeps the plain allowance.
+    monkeypatch.setenv("LLM_PROVIDER", "groq")
+    monkeypatch.setenv("GROQ_LLM_MODEL", "llama-3.1-8b-instant")
+    assert llm_provider.reply_allowance("gpt-4o-mini", 150) == 150
+
+
+def test_the_live_agent_reaches_bedrock_through_the_openai_style_client(monkeypatch):
+    openai_plugin = pytest.importorskip("livekit.plugins.openai")
+    import agent_shared
+
+    monkeypatch.setenv("LLM_PROVIDER", "bedrock")
+    monkeypatch.setenv("AWS_BEARER_TOKEN_BEDROCK", "not-a-real-key")
+    built = agent_shared.build_llm("gpt-4o-mini")
+    assert isinstance(built, openai_plugin.LLM)
+    assert built.model == "global.amazon.ergo-1.0"
 
 
 def test_an_unknown_provider_is_refused(monkeypatch):

@@ -105,6 +105,7 @@ _ENV_CLEARED = (
     # The snapshot describes the default provider, OpenAI (see llm_provider.py).
     "LLM_PROVIDER", "GROQ_LLM_MODEL", "GROQ_STRONG_MODEL", "GROQ_BASE_URL",
     "GEMINI_LLM_MODEL", "GEMINI_STRONG_MODEL", "GEMINI_BASE_URL",
+    "BEDROCK_LLM_MODEL", "BEDROCK_STRONG_MODEL", "BEDROCK_BASE_URL",
 )
 
 
