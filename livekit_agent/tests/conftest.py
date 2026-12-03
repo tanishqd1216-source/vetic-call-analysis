@@ -10,5 +10,6 @@ def _openai_unless_a_test_says_otherwise(monkeypatch):
     agent modules load that file, so pin the provider for every test. Tests of
     the switch itself (test_llm_provider.py) set what they need."""
     monkeypatch.setenv("LLM_PROVIDER", "openai")
-    for name in ("GROQ_LLM_MODEL", "GROQ_STRONG_MODEL", "GROQ_BASE_URL"):
+    for name in ("GROQ_LLM_MODEL", "GROQ_STRONG_MODEL", "GROQ_BASE_URL",
+                 "GEMINI_LLM_MODEL", "GEMINI_STRONG_MODEL", "GEMINI_BASE_URL"):
         monkeypatch.delenv(name, raising=False)

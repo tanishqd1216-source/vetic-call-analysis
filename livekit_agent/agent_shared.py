@@ -224,9 +224,23 @@ def build_llm(model: str = "gpt-4o-mini"):
     # With LLM_PROVIDER=groq the same client talks to Groq instead (see
     # llm_provider.py): an OpenAI model name from the agent's definition is
     # swapped for GROQ_LLM_MODEL, and the Headroom proxy is not used.
-    from livekit.plugins import openai
-
+    #
+    # With LLM_PROVIDER=gemini the model is Google's, through LiveKit's Google
+    # plugin (livekit-plugins-google), which speaks Gemini's own API.
     import llm_provider
+
+    if llm_provider.provider() == "gemini":
+        from livekit.plugins import google
+
+        effort = llm_provider.reasoning_effort(model)
+        return google.LLM(
+            model=llm_provider.resolve_model(model),
+            api_key=llm_provider.api_key(),
+            # A caller is waiting: keep the model's thinking short.
+            **({"thinking_config": {"thinking_level": effort}} if effort else {}),
+        )
+
+    from livekit.plugins import openai
 
     if llm_provider.provider() == "groq":
         return openai.LLM(

@@ -17,6 +17,10 @@ import chromadb  # noqa: F401  imported while the job process prewarms, not duri
 from dotenv import load_dotenv
 from livekit.agents import JobContext, WorkerOptions, cli
 from livekit.plugins import openai, sarvam, silero  # noqa: F401  plugins must register at import
+try:  # Optional: only LLM_PROVIDER=gemini uses it, but it has to register here like the others.
+    from livekit.plugins import google  # noqa: F401
+except ImportError:
+    pass
 
 try:
     from livekit.plugins import noise_cancellation  # noqa: F401

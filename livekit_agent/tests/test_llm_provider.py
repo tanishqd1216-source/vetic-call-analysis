@@ -11,7 +11,8 @@ import llm_provider  # noqa: E402
 
 SETTINGS = (
     "LLM_PROVIDER", "OPENAI_API_KEY", "GROQ_API_KEY", "GROK", "GROQ_BASE_URL", "GROQ_LLM_MODEL", "GROQ_STRONG_MODEL",
-    "GROQ_REASONING_EFFORT",
+    "GROQ_REASONING_EFFORT", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_BASE_URL", "GEMINI_LLM_MODEL",
+    "GEMINI_STRONG_MODEL", "GEMINI_REASONING_EFFORT",
 )
 
 
@@ -67,6 +68,43 @@ def test_the_older_name_for_the_groq_key_still_works(monkeypatch):
     assert llm_provider.api_key() == "gsk_old_name"
     monkeypatch.setenv("GROQ_API_KEY", "gsk_new_name")
     assert llm_provider.api_key() == "gsk_new_name"
+
+
+def test_gemini_swaps_the_key_the_address_and_openai_model_names(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    assert llm_provider.api_key() is None
+    assert llm_provider.api_key_name() == "GEMINI_API_KEY"
+    # Google's own name for the key is accepted, and the project's wins.
+    monkeypatch.setenv("GOOGLE_API_KEY", "google-name")
+    assert llm_provider.api_key() == "google-name"
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-name")
+    assert llm_provider.api_key() == "gemini-name"
+    assert llm_provider.base_url() == "https://generativelanguage.googleapis.com/v1beta/openai"
+    assert llm_provider.resolve_model("gpt-4o-mini") == llm_provider.DEFAULT_GEMINI_MODEL
+    assert llm_provider.resolve_model("gpt-5") == llm_provider.DEFAULT_GEMINI_STRONG_MODEL
+    assert llm_provider.resolve_model("gemini-3.5-flash-lite") == "gemini-3.5-flash-lite"
+    # The agent answers quickly; grading is left to think.
+    assert llm_provider.reasoning_effort("gpt-4o-mini") == "low"
+    assert llm_provider.request_options("gpt-4o-mini") == {"reasoning_effort": "low"}
+    assert llm_provider.reasoning_effort("gpt-5") is None
+    monkeypatch.setenv("GEMINI_LLM_MODEL", "gemini-3.5-flash-lite")
+    monkeypatch.setenv("GEMINI_STRONG_MODEL", "gemini-4-neon")
+    monkeypatch.setenv("GEMINI_REASONING_EFFORT", "minimal")
+    assert llm_provider.resolve_model("gpt-4o-mini") == "gemini-3.5-flash-lite"
+    assert llm_provider.resolve_model("gpt-5") == "gemini-4-neon"
+    assert llm_provider.reasoning_effort("gpt-4o-mini") == "minimal"
+
+
+def test_the_live_agent_uses_the_google_plugin_for_gemini(monkeypatch):
+    google = pytest.importorskip("livekit.plugins.google")
+    import agent_shared
+
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "not-a-real-key")
+    built = agent_shared.build_llm("gpt-4o-mini")
+    assert isinstance(built, google.LLM)
+    assert built.model == llm_provider.DEFAULT_GEMINI_MODEL
 
 
 def test_an_unknown_provider_is_refused(monkeypatch):

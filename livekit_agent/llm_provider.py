@@ -5,29 +5,38 @@ live voice agent, the call reviewer, and the test conversations.
 
   LLM_PROVIDER=openai   (the default) OpenAI, with OPENAI_API_KEY
   LLM_PROVIDER=groq     Groq, with GROQ_API_KEY
+  LLM_PROVIDER=gemini   Google Gemini, with GEMINI_API_KEY (or GOOGLE_API_KEY),
+                        a key from Google AI Studio
 
-Groq speaks the same API as OpenAI at a different address, so the same client
-code is used for both; only the key, the address and the model names change.
+Groq and Gemini both answer the same API as OpenAI at a different address, so
+the reviewer and the test conversations use one client for all three; only the
+key, the address and the model names change. The live voice agent uses that
+same client for OpenAI and Groq, and LiveKit's own Google plugin for Gemini
+(see build_llm in agent_shared.py).
 
 Agent definitions and the tools name OpenAI models ("gpt-4o-mini", "gpt-5").
-With Groq those names are swapped for Groq models:
+With another provider those names are swapped for that provider's models:
 
-  GROQ_LLM_MODEL      the everyday model: the agent itself, the simulated
-                      caller, call summaries. Default openai/gpt-oss-120b.
-  GROQ_STRONG_MODEL   the careful model that grades calls against the rules.
-                      Default openai/gpt-oss-120b.
-  GROQ_REASONING_EFFORT  how long the everyday model thinks before it answers:
-                      low (the default), medium or high. A caller is waiting,
-                      so the agent answers on "low"; grading is left to think.
+  GROQ_LLM_MODEL / GEMINI_LLM_MODEL
+      the everyday model: the agent itself, the simulated caller, call
+      summaries. Defaults: openai/gpt-oss-120b, gemini-3.8-flash.
+  GROQ_STRONG_MODEL / GEMINI_STRONG_MODEL
+      the careful model that grades calls against the rules.
+      Defaults: openai/gpt-oss-120b, gemini-3.8-flash.
+  GROQ_REASONING_EFFORT / GEMINI_REASONING_EFFORT
+      how long the everyday model thinks before it answers: low (the default),
+      medium or high. A caller is waiting, so the agent answers on "low";
+      grading is left to think.
 
-The everyday default was chosen by trying one real turn of the sales agent on
-each model a new Groq account has (2026-12-03): gpt-oss-120b and gpt-oss-20b
-both looked the answer up with the knowledge tool in under a second, while
+The Groq default was chosen by trying one real turn of the sales agent on each
+model a new Groq account has (2026-12-03): gpt-oss-120b and gpt-oss-20b both
+looked the answer up with the knowledge tool in under a second, while
 qwen/qwen3.8-27b answered from nowhere with invented prices.
-llama-3.3-70b-versatile is not open to new accounts.
+llama-3.3-70b-versatile is not open to new accounts. The Gemini default is the
+LiveKit plugin's own and has not been compared with the alternatives.
 
 A model name that is not an OpenAI one is used as it is, so a definition can
-name a Groq model directly.
+name another provider's model directly.
 
 Speech (hearing and speaking) is Sarvam either way and is not affected.
 """
@@ -36,12 +45,18 @@ from __future__ import annotations
 
 import os
 
-PROVIDERS = ("openai", "groq")
+PROVIDERS = ("openai", "groq", "gemini")
 
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
 DEFAULT_GROQ_REASONING_EFFORT = "low"
 DEFAULT_GROQ_STRONG_MODEL = "openai/gpt-oss-120b"
+
+# Gemini's OpenAI-compatible address, used by the reviewer and the tests.
+GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
+DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+DEFAULT_GEMINI_REASONING_EFFORT = "low"
+DEFAULT_GEMINI_STRONG_MODEL = "gemini-3.8-flash"
 
 # OpenAI's reasoning models. They are the ones this project uses for grading,
 # and they refuse a temperature other than the default.
@@ -58,13 +73,17 @@ def provider() -> str:
 
 def api_key_name() -> str:
     """The setting the key is read from, for messages to the person running this."""
-    return "GROQ_API_KEY" if provider() == "groq" else "OPENAI_API_KEY"
+    return {"groq": "GROQ_API_KEY", "gemini": "GEMINI_API_KEY"}.get(provider(), "OPENAI_API_KEY")
 
 
 def api_key() -> str | None:
-    if provider() == "groq":
+    chosen = provider()
+    if chosen == "groq":
         # GROK is the name an earlier .env used for the same Groq key.
         key = os.environ.get("GROQ_API_KEY") or os.environ.get("GROK")
+    elif chosen == "gemini":
+        # GOOGLE_API_KEY is the name Google's own tools and LiveKit's plugin use.
+        key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
     else:
         key = os.environ.get("OPENAI_API_KEY")
     return (key or "").strip() or None
@@ -72,8 +91,11 @@ def api_key() -> str | None:
 
 def base_url() -> str | None:
     """The API address, or None for the client's own default (OpenAI)."""
-    if provider() == "groq":
+    chosen = provider()
+    if chosen == "groq":
         return (os.environ.get("GROQ_BASE_URL") or GROQ_BASE_URL).rstrip("/")
+    if chosen == "gemini":
+        return (os.environ.get("GEMINI_BASE_URL") or GEMINI_BASE_URL).rstrip("/")
     return None
 
 
@@ -87,22 +109,38 @@ def is_openai_reasoning_model(model: str) -> bool:
 
 def resolve_model(model: str) -> str:
     """The model to actually ask, given the one a definition or tool names."""
-    if provider() != "groq" or not is_openai_model(model):
+    chosen = provider()
+    if chosen == "openai" or not is_openai_model(model):
         return model
-    if is_openai_reasoning_model(model):
-        return os.environ.get("GROQ_STRONG_MODEL") or DEFAULT_GROQ_STRONG_MODEL
-    return os.environ.get("GROQ_LLM_MODEL") or DEFAULT_GROQ_MODEL
+    strong = is_openai_reasoning_model(model)
+    if chosen == "groq":
+        if strong:
+            return os.environ.get("GROQ_STRONG_MODEL") or DEFAULT_GROQ_STRONG_MODEL
+        return os.environ.get("GROQ_LLM_MODEL") or DEFAULT_GROQ_MODEL
+    if strong:
+        return os.environ.get("GEMINI_STRONG_MODEL") or DEFAULT_GEMINI_STRONG_MODEL
+    return os.environ.get("GEMINI_LLM_MODEL") or DEFAULT_GEMINI_MODEL
+
+
+def reasoning_effort(model: str) -> str | None:
+    """How long the everyday model should think before answering, or None when
+    nothing should be said about it: OpenAI, a grading model, or a model that
+    does not think. `model` is named as a definition or tool names it."""
+    chosen = provider()
+    if chosen == "openai" or is_openai_reasoning_model(model):
+        return None
+    resolved = resolve_model(model)
+    if chosen == "groq" and "gpt-oss" in resolved:
+        return os.environ.get("GROQ_REASONING_EFFORT") or DEFAULT_GROQ_REASONING_EFFORT
+    if chosen == "gemini" and resolved.startswith("gemini-"):
+        return os.environ.get("GEMINI_REASONING_EFFORT") or DEFAULT_GEMINI_REASONING_EFFORT
+    return None
 
 
 def request_options(model: str) -> dict:
-    """Extra request settings for `model`, named as a definition or tool names
-    it. Only Groq's gpt-oss models need any: they think before answering, and
-    for everyday work that thinking is kept short."""
-    if provider() != "groq" or is_openai_reasoning_model(model):
-        return {}
-    if "gpt-oss" not in resolve_model(model):
-        return {}
-    return {"reasoning_effort": os.environ.get("GROQ_REASONING_EFFORT") or DEFAULT_GROQ_REASONING_EFFORT}
+    """Extra settings for a request through the OpenAI-style client."""
+    effort = reasoning_effort(model)
+    return {"reasoning_effort": effort} if effort else {}
 
 
 def accepts_temperature(model: str) -> bool:
@@ -111,7 +149,7 @@ def accepts_temperature(model: str) -> bool:
 
 
 def chat_client():
-    """A client for the chosen provider. The same class serves both."""
+    """A client for the chosen provider. The same class serves all three."""
     from openai import OpenAI
 
     url = base_url()
