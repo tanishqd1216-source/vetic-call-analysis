@@ -83,15 +83,15 @@ def test_gemini_swaps_the_key_the_address_and_openai_model_names(monkeypatch):
     assert llm_provider.base_url() == "https://generativelanguage.googleapis.com/v1beta/openai"
     assert llm_provider.resolve_model("gpt-4o-mini") == llm_provider.DEFAULT_GEMINI_MODEL
     assert llm_provider.resolve_model("gpt-5") == llm_provider.DEFAULT_GEMINI_STRONG_MODEL
-    assert llm_provider.resolve_model("gemini-3.5-flash-lite") == "gemini-3.5-flash-lite"
+    assert llm_provider.resolve_model("gemini-4-hydrogen") == "gemini-4-hydrogen"
     # The agent answers quickly; grading is left to think.
     assert llm_provider.reasoning_effort("gpt-4o-mini") == "low"
     assert llm_provider.request_options("gpt-4o-mini") == {"reasoning_effort": "low"}
     assert llm_provider.reasoning_effort("gpt-5") is None
-    monkeypatch.setenv("GEMINI_LLM_MODEL", "gemini-3.5-flash-lite")
+    monkeypatch.setenv("GEMINI_LLM_MODEL", "gemini-3.8-flash")
     monkeypatch.setenv("GEMINI_STRONG_MODEL", "gemini-4-neon")
     monkeypatch.setenv("GEMINI_REASONING_EFFORT", "minimal")
-    assert llm_provider.resolve_model("gpt-4o-mini") == "gemini-3.5-flash-lite"
+    assert llm_provider.resolve_model("gpt-4o-mini") == "gemini-3.8-flash"
     assert llm_provider.resolve_model("gpt-5") == "gemini-4-neon"
     assert llm_provider.reasoning_effort("gpt-4o-mini") == "minimal"
 
@@ -126,6 +126,25 @@ def test_the_everyday_groq_model_is_told_to_think_briefly(monkeypatch):
     # A model that does not think is sent nothing.
     monkeypatch.setenv("GROQ_LLM_MODEL", "llama-3.1-8b-instant")
     assert llm_provider.request_options("gpt-4o-mini") == {}
+
+
+def test_a_tool_call_goes_back_with_whatever_the_provider_attached():
+    from types import SimpleNamespace
+
+    function = SimpleNamespace(name="search_knowledge_base", arguments='{"query": "groom"}')
+    plain = SimpleNamespace(id="call_1", function=function)
+    assert llm_provider.tool_call_message(plain) == {
+        "id": "call_1", "type": "function",
+        "function": {"name": "search_knowledge_base", "arguments": '{"query": "groom"}'},
+    }
+    # Gemini: the signature of its thinking has to come back with the call.
+    signed = SimpleNamespace(id="call_2", function=function,
+                             model_extra={"extra_content": {"google": {"thought_signature": "abc"}}, "index": None})
+    assert llm_provider.tool_call_message(signed) == {
+        "id": "call_2", "type": "function",
+        "function": {"name": "search_knowledge_base", "arguments": '{"query": "groom"}'},
+        "extra_content": {"google": {"thought_signature": "abc"}},
+    }
 
 
 def test_temperature_is_withheld_only_from_openai_reasoning_models():

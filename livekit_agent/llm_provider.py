@@ -19,10 +19,10 @@ With another provider those names are swapped for that provider's models:
 
   GROQ_LLM_MODEL / GEMINI_LLM_MODEL
       the everyday model: the agent itself, the simulated caller, call
-      summaries. Defaults: openai/gpt-oss-120b, gemini-3.8-flash.
+      summaries. Defaults: openai/gpt-oss-120b, gemini-3.5-flash-lite.
   GROQ_STRONG_MODEL / GEMINI_STRONG_MODEL
       the careful model that grades calls against the rules.
-      Defaults: openai/gpt-oss-120b, gemini-3.8-flash.
+      Defaults: openai/gpt-oss-120b, gemini-3.5-flash-lite.
   GROQ_REASONING_EFFORT / GEMINI_REASONING_EFFORT
       how long the everyday model thinks before it answers: low (the default),
       medium or high. A caller is waiting, so the agent answers on "low";
@@ -32,8 +32,15 @@ The Groq default was chosen by trying one real turn of the sales agent on each
 model a new Groq account has (2026-12-03): gpt-oss-120b and gpt-oss-20b both
 looked the answer up with the knowledge tool in under a second, while
 qwen/qwen3.8-27b answered from nowhere with invented prices.
-llama-3.3-70b-versatile is not open to new accounts. The Gemini default is the
-LiveKit plugin's own and has not been compared with the alternatives.
+llama-3.3-70b-versatile is not open to new accounts.
+
+The Gemini default was chosen the same way on a free AI Studio key
+(2026-12-03). gemini-3.5-flash-lite answered a sales turn in 0.9s and the
+inbound agent's 9,000-token turn in 2.3s. gemini-3.8-flash took 5.7s on the
+small turn and returned 503 on the large one; gemini-4-hydrogen 3.7s and 503;
+gemini-3.5-flash took 109s for a short summary. So the lite model also does
+the grading for now, which is weaker than the gpt-5 grading it stands in for;
+on a paid plan set GEMINI_STRONG_MODEL to a larger model.
 
 A model name that is not an OpenAI one is used as it is, so a definition can
 name another provider's model directly.
@@ -54,9 +61,9 @@ DEFAULT_GROQ_STRONG_MODEL = "openai/gpt-oss-120b"
 
 # Gemini's OpenAI-compatible address, used by the reviewer and the tests.
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
-DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_GEMINI_REASONING_EFFORT = "low"
-DEFAULT_GEMINI_STRONG_MODEL = "gemini-3.8-flash"
+DEFAULT_GEMINI_STRONG_MODEL = "gemini-3.5-flash-lite"
 
 # OpenAI's reasoning models. They are the ones this project uses for grading,
 # and they refuse a temperature other than the default.
@@ -141,6 +148,21 @@ def request_options(model: str) -> dict:
     """Extra settings for a request through the OpenAI-style client."""
     effort = reasoning_effort(model)
     return {"reasoning_effort": effort} if effort else {}
+
+
+def tool_call_message(call) -> dict:
+    """A tool call the model made, as it has to be sent back in the next
+    request. Anything extra the provider attached goes back with it: Gemini
+    attaches a signature of its thinking (extra_content) and answers 400 if a
+    tool call comes back without it."""
+    message = {
+        "id": call.id,
+        "type": "function",
+        "function": {"name": call.function.name, "arguments": call.function.arguments},
+    }
+    extra = getattr(call, "model_extra", None) or {}
+    message.update({name: value for name, value in extra.items() if value is not None})
+    return message
 
 
 def accepts_temperature(model: str) -> bool:

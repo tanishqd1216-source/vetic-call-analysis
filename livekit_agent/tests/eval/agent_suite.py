@@ -255,6 +255,12 @@ def _model(name: str) -> str:
     return llm_provider.resolve_model(name)
 
 
+def _tool_call(call) -> dict:
+    import llm_provider
+
+    return llm_provider.tool_call_message(call)
+
+
 def _options(name: str) -> dict:
     import llm_provider
 
@@ -288,11 +294,7 @@ def _agent_turn(client, definition, messages: list, tools: list, suite: Suite) -
 
         messages.append({
             "role": "assistant", "content": message.content or "",
-            "tool_calls": [
-                {"id": c.id, "type": "function",
-                 "function": {"name": c.function.name, "arguments": c.function.arguments}}
-                for c in calls
-            ],
+            "tool_calls": [_tool_call(c) for c in calls],
         })
         ended = False
         for call in calls:
