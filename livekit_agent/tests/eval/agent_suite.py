@@ -241,10 +241,18 @@ LOOKUP_NO_MATCH = (
 
 def _client():
     from dotenv import load_dotenv
-    from openai import OpenAI
+
+    import llm_provider
 
     load_dotenv(AGENT_DIR / ".env")
-    return OpenAI(api_key=os.environ.get("OPENAI_API_KEY"))
+    return llm_provider.chat_client()
+
+
+def _model(name: str) -> str:
+    # With LLM_PROVIDER=groq an OpenAI model name is swapped for Groq's.
+    import llm_provider
+
+    return llm_provider.resolve_model(name)
 
 
 # ── One conversation ───────────────────────────────────────────────────────────
@@ -258,7 +266,7 @@ def _agent_turn(client, definition, messages: list, tools: list, suite: Suite) -
     in_tokens = out_tokens = 0
     for _ in range(MAX_TOOL_HOPS):
         response = client.chat.completions.create(
-            model=definition.llm_model, messages=messages, tools=tools, tool_choice="auto",
+            model=_model(definition.llm_model), messages=messages, tools=tools, tool_choice="auto",
         )
         if response.usage:
             in_tokens += response.usage.prompt_tokens
@@ -373,7 +381,7 @@ def simulate_case(case: dict, definition, suite: Suite, client=None) -> dict:
                                "what you called for and she has asked whether there is anything else, say "
                                "'No, that's all, thank you.'",
                 })
-                reply = client.chat.completions.create(model=CUSTOMER_MODEL, messages=caller, max_tokens=100, temperature=0.6)
+                reply = client.chat.completions.create(model=_model(CUSTOMER_MODEL), messages=caller, max_tokens=100, temperature=0.6)
                 said = (reply.choices[0].message.content or "").strip()
             caller.append({"role": "assistant", "content": said})
             heard = agent_replies(said)

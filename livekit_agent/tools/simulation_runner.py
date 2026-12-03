@@ -309,8 +309,10 @@ def main(argv: list[str] | None = None) -> int:
     if not meridian_config.api_key():
         print("MERIDIAN_API_KEY is not set", file=sys.stderr)
         return 2
-    if not os.environ.get("OPENAI_API_KEY"):
-        print("OPENAI_API_KEY is not set; test calls need it", file=sys.stderr)
+    import llm_provider
+
+    if not llm_provider.api_key():
+        print(f"{llm_provider.api_key_name()} is not set; test calls need it", file=sys.stderr)
         return 2
 
     with httpx.Client(timeout=REQUEST_TIMEOUT_SECONDS) as client:

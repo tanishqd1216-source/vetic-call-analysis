@@ -55,14 +55,15 @@ import agent_outbound  # noqa: E402
 import agent_inbound  # noqa: E402
 import rubric  # noqa: E402
 
-from openai import OpenAI
+import llm_provider  # noqa: E402
 
-AGENT_MODEL = "gpt-4o-mini"       # matches production (agent_outbound.py / agent_inbound.py)
-CUSTOMER_MODEL = "gpt-4o-mini"    # simulated customer persona
+# With LLM_PROVIDER=groq these OpenAI names are swapped for Groq's models.
+AGENT_MODEL = llm_provider.resolve_model("gpt-4o-mini")     # matches production (agent_outbound.py / agent_inbound.py)
+CUSTOMER_MODEL = llm_provider.resolve_model("gpt-4o-mini")  # simulated customer persona
 MAX_TURNS = 10                    # llm_customer cap; scripted cases are bounded by their own list
 DEFAULT_OUTBOUND_CUSTOMER = "9000000001"  # fixture identity used when a case doesn't set one
 
-client = OpenAI(api_key=os.environ.get("OPENAI_API_KEY"))
+client = llm_provider.chat_client()
 
 KNOWLEDGE_PATH = REPO_ROOT / "knowledge" / "faq_and_flow.txt"
 FAQ_TEXT = KNOWLEDGE_PATH.read_text(encoding="utf-8") if KNOWLEDGE_PATH.exists() else ""

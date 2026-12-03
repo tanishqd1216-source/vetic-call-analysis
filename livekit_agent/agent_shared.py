@@ -220,8 +220,22 @@ def build_llm(model: str = "gpt-4o-mini"):
     # prompt + growing conversation history) before forwarding to the real OpenAI
     # API, to cut per-turn token cost. Falls back to calling OpenAI directly if
     # unset, so the agent still works with the proxy stopped.
+    #
+    # With LLM_PROVIDER=groq the same client talks to Groq instead (see
+    # llm_provider.py): an OpenAI model name from the agent's definition is
+    # swapped for GROQ_LLM_MODEL, and the Headroom proxy is not used.
     from livekit.plugins import openai
 
+    import llm_provider
+
+    if llm_provider.provider() == "groq":
+        return openai.LLM(
+            model=llm_provider.resolve_model(model),
+            api_key=llm_provider.api_key(),
+            base_url=llm_provider.base_url(),
+            # OpenAI's strict tool schemas are not something other services accept.
+            _strict_tool_schema=False,
+        )
     return openai.LLM(
         model=model,
         api_key=os.environ.get("OPENAI_API_KEY"),

@@ -296,9 +296,13 @@ def parse_rule_results(raw: str, rules: dict[str, str]) -> list[dict[str, str]]:
 
 
 def _ask(client, model: str, system: str, user: str) -> str:
+    import llm_provider
+
+    # With LLM_PROVIDER=groq the OpenAI model names above are swapped for Groq's.
+    model = llm_provider.resolve_model(model)
     options: dict[str, Any] = {}
-    if not model.startswith(("gpt-5", "o1", "o3", "o4")):
-        options["temperature"] = 0  # reasoning models only accept the default
+    if llm_provider.accepts_temperature(model):
+        options["temperature"] = 0  # OpenAI's reasoning models only accept the default
     response = client.chat.completions.create(
         model=model,
         messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
@@ -432,15 +436,16 @@ def main(argv: list[str] | None = None) -> int:
     if not meridian_config.api_key():
         print("MERIDIAN_API_KEY is not set", file=sys.stderr)
         return 2
-    if not os.environ.get("OPENAI_API_KEY"):
-        print("OPENAI_API_KEY is not set; reviews need it", file=sys.stderr)
-        return 2
+    import llm_provider
 
-    from openai import OpenAI
+    if not llm_provider.api_key():
+        print(f"{llm_provider.api_key_name()} is not set; reviews need it", file=sys.stderr)
+        return 2
+    logger.info("reviews use %s", llm_provider.provider())
 
     with httpx.Client(timeout=REQUEST_TIMEOUT_SECONDS) as client:
         try:
-            serve(Dashboard(client), OpenAI(), once=args.once)
+            serve(Dashboard(client), llm_provider.chat_client(), once=args.once)
         except KeyboardInterrupt:
             return 0
     return 0
