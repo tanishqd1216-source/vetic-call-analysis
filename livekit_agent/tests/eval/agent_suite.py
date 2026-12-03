@@ -255,6 +255,12 @@ def _model(name: str) -> str:
     return llm_provider.resolve_model(name)
 
 
+def _options(name: str) -> dict:
+    import llm_provider
+
+    return llm_provider.request_options(name)
+
+
 # ── One conversation ───────────────────────────────────────────────────────────
 
 def _agent_turn(client, definition, messages: list, tools: list, suite: Suite) -> tuple[str, list[str], bool, int, int]:
@@ -267,6 +273,7 @@ def _agent_turn(client, definition, messages: list, tools: list, suite: Suite) -
     for _ in range(MAX_TOOL_HOPS):
         response = client.chat.completions.create(
             model=_model(definition.llm_model), messages=messages, tools=tools, tool_choice="auto",
+            **_options(definition.llm_model),
         )
         if response.usage:
             in_tokens += response.usage.prompt_tokens
@@ -381,7 +388,11 @@ def simulate_case(case: dict, definition, suite: Suite, client=None) -> dict:
                                "what you called for and she has asked whether there is anything else, say "
                                "'No, that's all, thank you.'",
                 })
-                reply = client.chat.completions.create(model=_model(CUSTOMER_MODEL), messages=caller, max_tokens=100, temperature=0.6)
+                reply = client.chat.completions.create(
+                    model=_model(CUSTOMER_MODEL), messages=caller, temperature=0.6,
+                    # A model that thinks first spends part of this on thinking.
+                    max_tokens=100 if not _options(CUSTOMER_MODEL) else 400, **_options(CUSTOMER_MODEL),
+                )
                 said = (reply.choices[0].message.content or "").strip()
             caller.append({"role": "assistant", "content": said})
             heard = agent_replies(said)

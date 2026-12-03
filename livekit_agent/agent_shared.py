@@ -235,6 +235,7 @@ def build_llm(model: str = "gpt-4o-mini"):
             base_url=llm_provider.base_url(),
             # OpenAI's strict tool schemas are not something other services accept.
             _strict_tool_schema=False,
+            **llm_provider.request_options(model),
         )
     return openai.LLM(
         model=model,

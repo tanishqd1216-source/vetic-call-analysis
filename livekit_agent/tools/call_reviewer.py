@@ -299,8 +299,8 @@ def _ask(client, model: str, system: str, user: str) -> str:
     import llm_provider
 
     # With LLM_PROVIDER=groq the OpenAI model names above are swapped for Groq's.
+    options: dict[str, Any] = dict(llm_provider.request_options(model))
     model = llm_provider.resolve_model(model)
-    options: dict[str, Any] = {}
     if llm_provider.accepts_temperature(model):
         options["temperature"] = 0  # OpenAI's reasoning models only accept the default
     response = client.chat.completions.create(

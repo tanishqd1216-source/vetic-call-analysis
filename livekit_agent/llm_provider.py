@@ -13,9 +13,18 @@ Agent definitions and the tools name OpenAI models ("gpt-4o-mini", "gpt-5").
 With Groq those names are swapped for Groq models:
 
   GROQ_LLM_MODEL      the everyday model: the agent itself, the simulated
-                      caller, call summaries. Default llama-3.3-70b-versatile.
+                      caller, call summaries. Default openai/gpt-oss-120b.
   GROQ_STRONG_MODEL   the careful model that grades calls against the rules.
                       Default openai/gpt-oss-120b.
+  GROQ_REASONING_EFFORT  how long the everyday model thinks before it answers:
+                      low (the default), medium or high. A caller is waiting,
+                      so the agent answers on "low"; grading is left to think.
+
+The everyday default was chosen by trying one real turn of the sales agent on
+each model a new Groq account has (2026-12-03): gpt-oss-120b and gpt-oss-20b
+both looked the answer up with the knowledge tool in under a second, while
+qwen/qwen3.8-27b answered from nowhere with invented prices.
+llama-3.3-70b-versatile is not open to new accounts.
 
 A model name that is not an OpenAI one is used as it is, so a definition can
 name a Groq model directly.
@@ -30,7 +39,8 @@ import os
 PROVIDERS = ("openai", "groq")
 
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
-DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
+DEFAULT_GROQ_REASONING_EFFORT = "low"
 DEFAULT_GROQ_STRONG_MODEL = "openai/gpt-oss-120b"
 
 # OpenAI's reasoning models. They are the ones this project uses for grading,
@@ -82,6 +92,17 @@ def resolve_model(model: str) -> str:
     if is_openai_reasoning_model(model):
         return os.environ.get("GROQ_STRONG_MODEL") or DEFAULT_GROQ_STRONG_MODEL
     return os.environ.get("GROQ_LLM_MODEL") or DEFAULT_GROQ_MODEL
+
+
+def request_options(model: str) -> dict:
+    """Extra request settings for `model`, named as a definition or tool names
+    it. Only Groq's gpt-oss models need any: they think before answering, and
+    for everyday work that thinking is kept short."""
+    if provider() != "groq" or is_openai_reasoning_model(model):
+        return {}
+    if "gpt-oss" not in resolve_model(model):
+        return {}
+    return {"reasoning_effort": os.environ.get("GROQ_REASONING_EFFORT") or DEFAULT_GROQ_REASONING_EFFORT}
 
 
 def accepts_temperature(model: str) -> bool:
