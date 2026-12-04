@@ -17,19 +17,25 @@ compliance-type gap that two independent fix attempts couldn't close).
   (`agent_outbound.py`, `agent_inbound.py`) sharing one LiveKit/Sarvam/OpenAI stack; see that
   README for the full architecture, prompt design, business rules, and setup instructions.
 - **`livekit_agent/tests/eval/`** — the eval harness. `rubric.py` + `run_eval.py` grade simulated
-  calls against tagged business rules using an independent LLM judge; `run_langsmith_eval.py` is
-  the current go-forward runner, tracked in [LangSmith](https://smith.langchain.com) (two reference
-  datasets, real historical experiments from legacy grading through the eval-integrity fix). Real,
+  calls against tagged business rules using an independent LLM judge, and `run_eval.py` is the
+  runner in use. The same rules grade Agent Studio test calls and every real call, with results
+  shown in the Meridian dashboard. `run_langsmith_eval.py` is an optional runner that records
+  inbound and outbound runs as [LangSmith](https://smith.langchain.com) experiments (two reference
+  datasets, real historical experiments from legacy grading through the eval-integrity fix); it is
+  not part of the normal flow. Why evaluation lives in the dashboard and not in LangSmith is in
+  [`EVAL_TOOLING_DECISION.md`](EVAL_TOOLING_DECISION.md). Real,
   live-verified numbers as of the last full rerun: **71/100 outbound, 72/100 inbound** on
   classification; **95% outbound / ~4% inbound** on an empathy-acknowledgment check — the inbound
   gap is real, diagnosed, and still open (see `CASE_STUDY.md`).
 - **`archive/eval_reconciliation_investigation/`** — the earlier, bespoke eval-reconciliation
   scripts that found the original eval-integrity bug, kept for the record rather than deleted once
-  the harness moved to LangSmith.
+  the harness moved to LangSmith in September 2026.
 
 ## Related
 
 - **[Meridian dashboard](https://github.com/tanishqd1216-source/ai-call-agent-master)** — the
   separate Postgres/Next.js app for call-history observability, an ERP-style department/agent
-  picker, and CRM/MCP integration management. It used to also host eval tracking (`/evals`); that's
-  been decommissioned in favor of LangSmith, see its own README for what it does now.
+  picker, and CRM/MCP integration management. Its old eval tracking page (`/evals`) was retired in
+  September 2026. Since December 2026 it shows evaluation again in a different form: an automatic
+  review of every call, the Insights page, and test calls in Agent Studio. See
+  [`EVAL_TOOLING_DECISION.md`](EVAL_TOOLING_DECISION.md) and the dashboard's own README.
