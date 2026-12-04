@@ -36,7 +36,7 @@ jobs:
           pytest tests/test_meridian_client.py tests/test_runtime_paths.py
           tests/test_agent_definition.py tests/test_agent_runtime.py tests/test_agent_snapshot.py
           tests/test_simulation_runner.py tests/test_call_reviewer.py tests/test_agent_suite.py
-          tests/test_llm_provider.py -q
+          tests/test_llm_provider.py tests/test_booking.py -q
 
   # Builds the image exactly as committed and checks that every process in it
   # can at least start: all imports resolve and the console answers.

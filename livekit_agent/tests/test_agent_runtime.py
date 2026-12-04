@@ -246,6 +246,61 @@ def test_report_dashboard_state_records_the_phase(effects, tmp_path):
     assert written["phase"] == "Resolution Lookup"
 
 
+# ── Booking an appointment ────────────────────────────────────────────────────
+
+def book(agent, **wanted):
+    return asyncio.run(tool(agent, "book_appointment")(**wanted))
+
+
+def caller_speaks(agent):
+    asyncio.run(agent.on_user_turn_completed(None, None))
+
+
+def test_only_agents_that_switch_the_booking_tool_on_have_it():
+    inbound = agent_runtime.ConfiguredAgent(INBOUND, "prompt", "hello")
+    outbound = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita")
+    assert "book_appointment" in [t.info.name for t in inbound.tools]
+    assert "book_appointment" not in [t.info.name for t in outbound.tools]
+
+
+def test_a_specific_time_is_booked():
+    agent = agent_runtime.ConfiguredAgent(INBOUND, "prompt", "hello")
+    answer = book(agent, appointment_type="clinic visit", day="tomorrow", time="6 PM")
+    assert answer.startswith("BOOKED: clinic visit, 6 PM tomorrow.")
+    assert agent.booking.booked.spoken == "6 PM tomorrow"
+
+
+def test_a_window_is_not_booked():
+    agent = agent_runtime.ConfiguredAgent(INBOUND, "prompt", "hello")
+    answer = book(agent, appointment_type="clinic visit", day="tomorrow", time="between 6 and 9 PM")
+    assert answer.startswith("NOT BOOKED:") and "Would 6 PM tomorrow work for you?" in answer
+    assert agent.booking.booked is None
+
+
+def test_the_call_does_not_end_with_a_booking_half_done(effects):
+    """The caller offered a window, agreed to the time the agent proposed, and
+    the agent tried to hang up instead of booking it."""
+    agent = agent_runtime.ConfiguredAgent(INBOUND, "prompt", "hello")
+    caller_speaks(agent)
+    book(agent, appointment_type="clinic visit", day="tomorrow", time="between 6 and 9 PM")
+    caller_speaks(agent)  # "Yes, that works."
+
+    ctx = types.SimpleNamespace(session=FakeSession(effects))
+    answer = asyncio.run(tool(agent, "end_call")(ctx))
+    assert answer.startswith("NOT ENDED:") and "book_appointment" in answer
+    assert effects == []  # nothing said, nothing reported, the room is still open
+    assert agent.call_ended_reported is False
+
+    book(agent, appointment_type="clinic visit", day="tomorrow", time="6 PM")
+    answer = asyncio.run(tool(agent, "end_call")(ctx))
+    assert answer.startswith("NOT ENDED:") and "6 PM tomorrow" in answer  # booked, but the caller was not told
+    assert effects == []
+
+    caller_speaks(agent)  # they heard the confirmation and the closing question, and answered
+    assert asyncio.run(tool(agent, "end_call")(ctx)) is None
+    assert [e[0] for e in effects] == ["event", "say", "playout_done", "delete_room"]
+
+
 # ── Identity lookup ───────────────────────────────────────────────────────────
 
 RECORD = (
@@ -570,7 +625,8 @@ def test_an_inbound_call_is_set_up_from_its_definition(monkeypatch, customer_db)
     assert set(session.handlers) == EXPECTED_HANDLERS
     assert agent.instructions == agent_inbound.build_instructions()
     assert [t.info.name for t in agent.tools] == [
-        "end_call", "lookup_customer", "report_dashboard_state", "search_knowledge_base", "use_caller_id",
+        "book_appointment", "end_call", "lookup_customer", "report_dashboard_state",
+        "search_knowledge_base", "use_caller_id",
     ]
     assert session.said == ["Hello! Good morning, this is Aarya from Vetic Pet Care. How can I help you today?"]
 

@@ -103,6 +103,36 @@ def test_long_passages_are_cut_down_to_their_lines():
     assert suites._chunks("## A\none\n## B\ntwo") == ["## A\none", "## B\ntwo"]
 
 
+def test_a_booking_goes_through_the_same_check_as_a_live_call():
+    """The runner refuses a window and a hang-up with the booking half done,
+    exactly as agent_runtime.py does: both use booking.py."""
+    model = FakeModel([
+        call("book_appointment", appointment_type="clinic visit", day="tomorrow", time="between 6 and 9 PM"),
+        say("Would 6 PM tomorrow work for you?"),
+        call("end_call"),                                                   # too early: not booked yet
+        call("book_appointment", appointment_type="clinic visit", day="tomorrow", time="6 PM"),
+        call("end_call"),                                                   # too early: the caller was not told
+        say("Your appointment has been confirmed for 6 PM tomorrow. Is that all you were looking for?"),
+        call("end_call"),
+    ])
+    result = suites.simulate_case(
+        scripted("Anywhere between 6 and 9 PM tomorrow.", "Yes, that works.", "That's all, thank you."),
+        SALES, SUITE, model,
+    )
+
+    transcript = result["transcript"]
+    assert '[tool: book_appointment("clinic visit", "tomorrow", "between 6 and 9 PM") -> NOT BOOKED]' in transcript
+    assert '[tool: book_appointment("clinic visit", "tomorrow", "6 PM") -> BOOKED 6 PM tomorrow]' in transcript
+    assert transcript.count("[tool: end_call() -> REFUSED, the booking is not finished]") == 2
+    assert transcript.splitlines()[-1].startswith("AARYA: [end_call]")
+    # What the model was told each time.
+    told = [r["messages"][-1]["content"] for r in model.requests]
+    assert told[1].startswith('NOT BOOKED: "between 6 and 9 PM" is a window')
+    assert told[3].startswith("NOT ENDED: an appointment was being arranged")
+    assert told[4].startswith("BOOKED: clinic visit, 6 PM tomorrow.")
+    assert told[5].startswith("NOT ENDED: the appointment for 6 PM tomorrow was booked a moment ago")
+
+
 def test_a_customer_lookup_reissues_the_prompt_with_the_record():
     model = FakeModel([call("lookup_customer", mobile_number="9000000001"), say("I have your account, is that right?"),
                        call("lookup_customer", mobile_number="1111111111"), say("I could not find that number.")])
