@@ -1,13 +1,13 @@
 {
   "inbound": {
-    "agent_instructions_sha256": "8160cdd521478e2018cab123d14a26446aa999cb12945021c59936887de05db1",
+    "agent_instructions_sha256": "cff05f984672cec6c62e518e119e76acc65e922411c29b872c1cc60dbd4d10f7",
     "base_rules": {
       "chars": 10438,
       "sha256": "73438876b44a61852f2c44eae4c0407d6326db4f7bba94e428a60fb1fed1a92c"
     },
     "call_flow": {
-      "chars": 26003,
-      "sha256": "4142604f916a9bc6ea785bcfb9fac636a0c6d9f170498f24dab082ed3d880072"
+      "chars": 26731,
+      "sha256": "9dca4053b975b72c9393a7edc0374cb7c13a3a66fd0741c1b3c8d5ba4ccc1356"
     },
     "components": {
       "llm": {
@@ -44,23 +44,51 @@
     },
     "prompts": {
       "call_start": {
-        "chars": 36443,
-        "sha256": "2ac7e80048ffab0340902f4a3cb82b3bd76276449f0992cb16964667d203e244"
+        "chars": 37171,
+        "sha256": "c7b21e753e5701a41bc406d6e98d17cd3c2e162319e3aa72de4e8f4d913a2c37"
       },
       "identified": {
-        "chars": 36903,
-        "sha256": "8160cdd521478e2018cab123d14a26446aa999cb12945021c59936887de05db1"
+        "chars": 37631,
+        "sha256": "cff05f984672cec6c62e518e119e76acc65e922411c29b872c1cc60dbd4d10f7"
       },
       "name_without_record": {
-        "chars": 36567,
-        "sha256": "51a6d8bd1c0cfe4b06b3bf57ad446f09ee23d7b627bb6589416866e3a5057080"
+        "chars": 37295,
+        "sha256": "464b628f919d73991e4848202187e3d444ef65a7969646578e1ff95e85e58da1"
       },
       "record_without_name": {
-        "chars": 36779,
-        "sha256": "6ff089f9ea845e493a5514aae4594d93900de52ffd8d387550ab844992d8e623"
+        "chars": 37507,
+        "sha256": "d365d751e703349de542b3a5a45d50fc4bcc43228233205c6839e90b32c3a1c9"
       }
     },
     "tools": [
+      {
+        "description": "Book an appointment. This is the ONLY way to book one: saying it is booked does not book it. Call this as soon as the caller has said when they can come, whatever they said: one time, a window, or a part of the day. Pass `appointment_type` (for example \"clinic visit\", \"video consultation\", \"grooming\"), `day` in the caller's words (for example \"tomorrow\", \"Saturday\", \"12 December\") and `time` in the caller's words (for example \"6 PM\", \"10:30 AM\", \"between 6 and 9 PM\", \"morning\"). The tool checks the time. If it answers BOOKED, tell the caller the appointment is confirmed for that time. If it answers NOT BOOKED, nothing is booked: do what the answer says, and never tell the caller that anything is booked or confirmed.",
+        "name": "book_appointment",
+        "parameters": {
+          "properties": {
+            "appointment_type": {
+              "title": "Appointment Type",
+              "type": "string"
+            },
+            "day": {
+              "title": "Day",
+              "type": "string"
+            },
+            "time": {
+              "title": "Time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "appointment_type",
+            "day",
+            "time"
+          ],
+          "title": "BookAppointmentArgs",
+          "type": "object"
+        },
+        "type": "function"
+      },
       {
         "description": "You MUST call this tool to hang up and disconnect the call when the conversation is finished. Do NOT output a goodbye message in your text, just call this tool. The tool itself will say the final goodbye to the user and then disconnect.",
         "name": "end_call",

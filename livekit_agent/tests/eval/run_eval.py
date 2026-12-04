@@ -56,6 +56,7 @@ import agent_inbound  # noqa: E402
 import rubric  # noqa: E402
 
 import llm_provider  # noqa: E402
+from booking import BookingDesk  # noqa: E402
 
 # With LLM_PROVIDER=groq these OpenAI names are swapped for Groq's models.
 AGENT_MODEL = llm_provider.resolve_model("gpt-4o-mini")     # matches production (agent_outbound.py / agent_inbound.py)
@@ -139,8 +140,28 @@ STATE_RESOLUTION_TOOL = {
         },
     },
 }
+
+
+def _live_tool(name: str) -> dict:
+    """A tool exactly as the live runtime describes it to the model, read from
+    the snapshot that tests/test_agent_snapshot.py keeps equal to the runtime."""
+    with open(REPO_ROOT / "tests" / "golden" / "agent_snapshot.json", encoding="utf-8") as f:
+        snapshot = json.load(f)
+    for agent in snapshot.values():
+        for tool in agent["tools"]:
+            if tool["name"] == name:
+                return {"type": "function", "function": {
+                    "name": name, "description": tool["description"],
+                    "parameters": tool.get("parameters") or {"type": "object", "properties": {}},
+                }}
+    raise KeyError(f"no recorded description for tool {name!r}")
+
+
+# The inbound prompt books through this tool (see booking.py), so the harness has it too.
+BOOK_APPOINTMENT_TOOL = _live_tool("book_appointment")
 TOOLS_OUTBOUND = [SEARCH_KB_TOOL, END_CALL_TOOL, STATE_RESOLUTION_TOOL]  # matches VeticAgent's actual function_tools
-TOOLS_INBOUND = [LOOKUP_TOOL, SEARCH_KB_TOOL, END_CALL_TOOL, USE_CALLER_ID_TOOL, STATE_RESOLUTION_TOOL]  # matches InboundVeticAgent
+TOOLS_INBOUND = [LOOKUP_TOOL, SEARCH_KB_TOOL, END_CALL_TOOL, USE_CALLER_ID_TOOL, STATE_RESOLUTION_TOOL,
+                 BOOK_APPOINTMENT_TOOL]
 
 
 def search_kb_stub(query: str) -> str:
@@ -679,9 +700,11 @@ def _drain_remaining_tool_calls(agent_messages: list, tool_calls: list, handled_
         })
 
 
-def agent_turn(agent_messages: list, tools: list) -> tuple:
+def agent_turn(agent_messages: list, tools: list, desk: BookingDesk | None = None) -> tuple:
     """Runs one agent turn, transparently resolving any tool call(s). Returns
-    (spoken_text, tool_log, call_ended, (input_tokens, output_tokens))."""
+    (spoken_text, tool_log, call_ended, (input_tokens, output_tokens)). `desk`
+    is the call's booking state, the object the live runtime keeps (booking.py)."""
+    desk = desk or BookingDesk()
     tool_log = []
     in_tok = out_tok = 0
     # Both guards fire once per user turn, before the FIRST generation only — matches
@@ -819,6 +842,15 @@ def agent_turn(agent_messages: list, tools: list) -> tuple:
                 agent_messages.append({"role": "tool", "tool_call_id": tc.id, "content": "OK, resolution spoken. Turn over."})
                 _drain_remaining_tool_calls(agent_messages, msg.tool_calls, tc.id)
                 return spoken, tool_log, False, (in_tok, out_tok)
+            elif name == "book_appointment":
+                wanted = [str(args.get(key, "")) for key in ("appointment_type", "day", "time")]
+                booked, result_text = desk.request(*wanted)
+                outcome = f"BOOKED {desk.booked.spoken}" if booked else "NOT BOOKED"
+                tool_log.append("[tool: book_appointment(" + ", ".join(f'"{w}"' for w in wanted) + f") -> {outcome}]")
+            elif name == "end_call" and (blocker := desk.end_call_blocker()):
+                # The live tool refuses to hang up with a booking half done.
+                result_text = blocker
+                tool_log.append("[tool: end_call() -> REFUSED, the booking is not finished]")
             elif name == "end_call":
                 callback_time = args.get("callback_time", "")
                 # Mirrors the real end_call tool's own Python-composed confirmation
@@ -921,13 +953,14 @@ def simulate_case(case: dict, direction: str, base_rules: str, call_flow: str) -
         system_prompt = build_system_prompt(direction, base_rules, call_flow)
 
     agent_messages = [{"role": "system", "content": system_prompt}]
+    desk = BookingDesk()
     transcript_lines = []
     in_tok_total = out_tok_total = 0
     turn_count = 0
     t0 = time.monotonic()
 
     agent_messages.append({"role": "user", "content": "(Call connected. Start the call with your greeting.)"})
-    agent_text, tool_log, call_ended, (it, ot) = agent_turn(agent_messages, tools)
+    agent_text, tool_log, call_ended, (it, ot) = agent_turn(agent_messages, tools, desk)
     in_tok_total += it
     out_tok_total += ot
     turn_count += 1
@@ -940,7 +973,8 @@ def simulate_case(case: dict, direction: str, base_rules: str, call_flow: str) -
                 break
             transcript_lines.append(f"USER: {line}")
             agent_messages.append({"role": "user", "content": line})
-            agent_text, tool_log, call_ended, (it, ot) = agent_turn(agent_messages, tools)
+            desk.caller_spoke()
+            agent_text, tool_log, call_ended, (it, ot) = agent_turn(agent_messages, tools, desk)
             in_tok_total += it
             out_tok_total += ot
             turn_count += 1
@@ -963,8 +997,9 @@ def simulate_case(case: dict, direction: str, base_rules: str, call_flow: str) -
             transcript_lines.append(f"USER: {cust_text}")
             customer_messages.append({"role": "assistant", "content": cust_text})
             agent_messages.append({"role": "user", "content": cust_text})
+            desk.caller_spoke()
 
-            agent_text, tool_log, call_ended, (it, ot) = agent_turn(agent_messages, tools)
+            agent_text, tool_log, call_ended, (it, ot) = agent_turn(agent_messages, tools, desk)
             in_tok_total += it
             out_tok_total += ot
             turn_count += 1

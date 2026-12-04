@@ -43,6 +43,8 @@ for _path in (str(AGENT_DIR), str(HERE)):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
+from booking import BookingDesk  # noqa: E402  (standard library only)
+
 SNAPSHOT_PATH = AGENT_DIR / "tests" / "golden" / "agent_snapshot.json"
 KNOWLEDGE_DIR = AGENT_DIR / "knowledge"
 FIXTURE_DB = HERE / "fixtures" / "eval_fixture.db"
@@ -230,6 +232,11 @@ LOOKUP_MATCH = (
     "MATCH FOUND. Read the following details back to the caller in one short, "
     "plain sentence and ask them to confirm it's correct before proceeding:\n"
 )
+CALLER_ID_UNAVAILABLE = (
+    "CALLER ID UNAVAILABLE: The phone number for this call could not be detected "
+    "automatically (this can happen on non-phone calls). Ask the caller to state their "
+    "registered mobile number instead."
+)
 LOOKUP_NO_MATCH = (
     "NO MATCH: No customer record was found for this mobile number. "
     "Ask the caller to repeat their mobile number once. "
@@ -275,10 +282,13 @@ def _options(name: str) -> dict:
 
 # ── One conversation ───────────────────────────────────────────────────────────
 
-def _agent_turn(client, definition, messages: list, tools: list, suite: Suite) -> tuple[str, list[str], bool, int, int]:
+def _agent_turn(client, definition, messages: list, tools: list, suite: Suite,
+                desk: BookingDesk | None = None) -> tuple[str, list[str], bool, int, int]:
     """One turn of the agent: the model's reply, with any tool calls it makes
     carried out first. Returns (spoken text, transcript notes, call ended,
-    input tokens, output tokens)."""
+    input tokens, output tokens). `desk` is the call's booking state, the same
+    object the live runtime keeps (booking.py)."""
+    desk = desk or BookingDesk()
     notes: list[str] = []
     spoken: list[str] = []
     in_tokens = out_tokens = 0
@@ -326,9 +336,23 @@ def _agent_turn(client, definition, messages: list, tools: list, suite: Suite) -
                 result = search_knowledge(query, suite.knowledge)
                 # In full: the grader checks what the agent says against it.
                 notes.append(f'[tool: search_knowledge_base("{query}") -> {result}]')
+            elif name == "use_caller_id":
+                result = CALLER_ID_UNAVAILABLE
+                notes.append("[tool: use_caller_id() -> UNAVAILABLE]")
+            elif name == "book_appointment":
+                wanted = [str(args.get(key, "")) for key in ("appointment_type", "day", "time")]
+                booked, result = desk.request(*wanted)
+                outcome = f"BOOKED {desk.booked.spoken}" if booked else "NOT BOOKED"
+                notes.append("[tool: book_appointment(" + ", ".join(f'"{w}"' for w in wanted) + f") -> {outcome}]")
             elif name == "end_call":
-                result = "The goodbye was spoken and the call was disconnected."
-                ended = True
+                # The live tool refuses to hang up with a booking half done.
+                blocker = desk.end_call_blocker()
+                if blocker:
+                    result = blocker
+                    notes.append("[tool: end_call() -> REFUSED, the booking is not finished]")
+                else:
+                    result = "The goodbye was spoken and the call was disconnected."
+                    ended = True
             else:
                 result = "noted"
                 notes.append(f"[tool: {name}({call.function.arguments})]")
@@ -365,12 +389,14 @@ def simulate_case(case: dict, definition, suite: Suite, client=None) -> dict:
     lines = [f"AARYA: {greeting}"]
     in_total = out_total = turns = 0
     ended = False
+    desk = BookingDesk()
 
     def agent_replies(caller_text: str) -> str:
         nonlocal in_total, out_total, turns, ended
         lines.append(f"USER: {caller_text}")
         messages.append({"role": "user", "content": caller_text})
-        spoken, notes, ended, in_tokens, out_tokens = _agent_turn(client, definition, messages, tools, suite)
+        desk.caller_spoke()
+        spoken, notes, ended, in_tokens, out_tokens = _agent_turn(client, definition, messages, tools, suite, desk)
         in_total, out_total, turns = in_total + in_tokens, out_total + out_tokens, turns + 1
         lines.extend(f"  {note}" for note in notes)
         if spoken:

@@ -32,6 +32,7 @@ CONTEXT_MODES = ("preloaded", "lookup")
 
 # Tools implemented by agent_runtime.py. A definition switches them on by name.
 KNOWN_TOOLS = (
+    "book_appointment",
     "end_call",
     "lookup_customer",
     "report_dashboard_state",

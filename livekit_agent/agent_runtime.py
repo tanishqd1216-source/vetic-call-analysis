@@ -33,6 +33,7 @@ from livekit.agents.voice import Agent, AgentSession
 
 import runtime_paths
 from agent_definition import AgentDefinition
+from booking import BookingDesk
 from agent_shared import (
     LATENCY_HEADER,
     build_llm,
@@ -281,6 +282,9 @@ class ConfiguredAgent(Agent):
         self._owner_name = owner_name if definition.customer_context == "preloaded" else ""
         self._user_context = ""
         self._lookup_attempts = 0
+        # This call's bookings (see booking.py). Used by book_appointment, and by
+        # end_call so a call does not end with a booking half done.
+        self.booking = BookingDesk()
 
         self._dashboard_state: dict | None = None
         if definition.ops_dashboard:
@@ -305,6 +309,11 @@ class ConfiguredAgent(Agent):
 
     async def on_enter(self) -> None:
         pass  # The greeting is triggered manually in run_call
+
+    async def on_user_turn_completed(self, turn_ctx, new_message) -> None:
+        # The booking desk counts caller turns: a call may not end in the same
+        # turn an appointment was booked, before the caller has been told.
+        self.booking.caller_spoke()
 
     @property
     def owner_name(self) -> str:
@@ -372,6 +381,7 @@ class ConfiguredAgent(Agent):
 
     def _build_tools(self) -> list:
         builders = {
+            "book_appointment": self._book_appointment_tool,
             "end_call": self._end_call_tool,
             "lookup_customer": self._lookup_customer_tool,
             "report_dashboard_state": self._report_dashboard_state_tool,
@@ -459,13 +469,32 @@ class ConfiguredAgent(Agent):
 
         return search_knowledge_base
 
+    def _book_appointment_tool(self):
+        log = self._log
+
+        @function_tool
+        async def book_appointment(appointment_type: str, day: str, time: str) -> str:
+            """Book an appointment. This is the ONLY way to book one: saying it is booked does not book it. Call this as soon as the caller has said when they can come, whatever they said: one time, a window, or a part of the day. Pass `appointment_type` (for example "clinic visit", "video consultation", "grooming"), `day` in the caller's words (for example "tomorrow", "Saturday", "12 December") and `time` in the caller's words (for example "6 PM", "10:30 AM", "between 6 and 9 PM", "morning"). The tool checks the time. If it answers BOOKED, tell the caller the appointment is confirmed for that time. If it answers NOT BOOKED, nothing is booked: do what the answer says, and never tell the caller that anything is booked or confirmed."""
+            booked, answer = self.booking.request(appointment_type, day, time)
+            log.info(
+                "book_appointment(%r, %r, %r) -> %s", appointment_type, day, time,
+                f"BOOKED {self.booking.booked.spoken}" if booked else answer.split(".")[0],
+            )
+            return answer
+
+        return book_appointment
+
     def _end_call_tool(self):
         log = self._log
         direction = self.definition.direction
 
         @function_tool
-        async def end_call(ctx: RunContext) -> None:
+        async def end_call(ctx: RunContext) -> str | None:
             """You MUST call this tool to hang up and disconnect the call when the conversation is finished. Do NOT output a goodbye message in your text, just call this tool. The tool itself will say the final goodbye to the user and then disconnect."""
+            blocker = self.booking.end_call_blocker()
+            if blocker:
+                log.info("end_call refused: %s", blocker.split(".")[0])
+                return blocker
             log.info("end_call tool invoked — speaking goodbye, then closing")
             if self.definition.ops_dashboard:
                 self.report_call_ended_early(get_job_context().room.name)
