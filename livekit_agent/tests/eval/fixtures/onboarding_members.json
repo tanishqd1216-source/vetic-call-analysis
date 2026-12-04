@@ -1,0 +1,34 @@
+{
+  "about": "Made-up customers who recently bought a membership, for the onboarding agent's test conversations. Keyed by mobile number.",
+  "header": "MEMBER RECORD ON FILE (the person you are calling):",
+  "name_field": "Member name",
+  "records": {
+    "9000000201": {
+      "Member name": "Anita Desai",
+      "Pet name": "Mochi",
+      "Pet type": "Cat",
+      "Plan bought": "Vetic Care",
+      "Bought on": "2026-11-29",
+      "Bought at": "Test Clinic - Indiranagar",
+      "City": "Bengaluru"
+    },
+    "9000000202": {
+      "Member name": "Karthik Iyer",
+      "Pet name": "Rocky",
+      "Pet type": "Dog",
+      "Plan bought": "Vetic Care Plus",
+      "Bought on": "2026-11-30",
+      "Bought at": "Test Clinic - JP Nagar",
+      "City": "Bengaluru"
+    },
+    "9000000203": {
+      "Member name": "Farah Khan",
+      "Pet name": "Leo",
+      "Pet type": "Dog",
+      "Plan bought": "Vetic Care Plus",
+      "Bought on": "2026-12-01",
+      "Bought at": "Test Clinic - Marathahalli",
+      "City": "Bengaluru"
+    }
+  }
+}

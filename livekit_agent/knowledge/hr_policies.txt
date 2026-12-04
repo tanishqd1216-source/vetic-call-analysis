@@ -1,0 +1,41 @@
+# Vetic — HR Policies for the Helpdesk (SAMPLE)
+
+*Every policy and number in this file is made up for the demo. Replace it with the real HR policy before the HR helpdesk agent talks to real employees. The agent may state only what is written here.*
+
+## 1. Leave entitlement
+
+- Casual leave: 12 days a year, credited at one day a month. Unused casual leave lapses at the end of the calendar year.
+- Sick leave: 10 days a year. A medical certificate is needed for sick leave of more than 2 days in a row. Unused sick leave lapses at the end of the calendar year.
+- Earned leave: 18 days a year, credited at 1.5 days a month after the probation period. Up to 30 days of earned leave can be carried forward.
+- Leave is counted in working days. Weekly offs and public holidays inside a leave period are not counted.
+
+## 2. Applying for leave
+
+- Leave is applied for in the HR portal and approved by the employee's reporting manager.
+- Planned leave of 3 days or more should be applied for at least 7 days in advance.
+- For sudden sick leave, inform the reporting manager by phone on the day and apply in the portal on return.
+- The helpdesk cannot apply for, approve or cancel leave.
+
+## 3. Salary and payslips
+
+- Salary is paid on the last working day of the month.
+- Payslips are available in the HR portal from the first working day of the following month.
+- A payslip or salary that looks wrong is corrected by the payroll team through an HR ticket. The helpdesk can raise the ticket; it cannot change pay.
+
+## 4. Probation and notice
+
+- The probation period is 6 months from the date of joining.
+- The notice period is 30 days during probation and 60 days after confirmation.
+
+## 5. Reimbursements
+
+- Travel between clinics on duty is reimbursed against bills submitted in the HR portal by the 5th of the following month.
+- Approved reimbursements are paid with the next salary.
+
+## 6. Letters and documents
+
+- Employment, salary and address-proof letters are issued by the HR team through an HR ticket.
+
+## 7. Concerns about conduct
+
+- Any concern about harassment, discrimination, bullying, retaliation or safety is handled confidentially by an HR partner. The helpdesk passes the concern on and does not investigate.

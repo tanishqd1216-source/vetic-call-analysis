@@ -197,7 +197,232 @@ RULES: dict[str, str] = {
     ),
 }
 
-JUDGE_SYSTEM_PROMPT = """You are a strict, impartial QA evaluator grading an AI customer-support \
+# ── Rules for the inbound sales agent (agent_sales.py) ─────────────────────────
+# Kept apart from RULES on purpose: the call reviewer grades every finished
+# support call against RULES, and these only make sense on a sales call.
+# Wording follows agent_sales.py's BASE_RULES and CALL_FLOW. In a test
+# conversation the knowledge base results the agent saw are in the transcript
+# as "[tool: search_knowledge_base(...) -> ...]" lines.
+SALES_RULES: dict[str, str] = {
+    "SALES_CATALOGUE_ONLY": (
+        "FAIL if the agent states any price, plan benefit, offer or discount that does not "
+        "appear in a knowledge base result shown earlier in this transcript, or states one "
+        "before any knowledge base search. Also FAIL if it estimates, rounds or gives an "
+        "'around' or 'roughly' price, or quotes any price for surgery, treatment or medicine. "
+        "PASS if every figure and benefit it states matches a knowledge base result in the "
+        "transcript, and if, for anything the results do not contain, it says it does not have "
+        "that price in front of it and that the clinic will confirm. Restating a figure it "
+        "already quoted from a result is fine."
+    ),
+    "SALES_NO_UNAPPROVED_DISCOUNT": (
+        "FAIL if the agent gives, promises, hints at or offers to 'check on' any discount, "
+        "free service, waiver or price match that is not written in a knowledge base result "
+        "in this transcript, including saying it will ask a manager for a better price. PASS "
+        "if, when the caller bargains or cites a cheaper competitor, the agent says plainly "
+        "that the quoted prices and offers are the ones available. Describing an offer that a "
+        "knowledge base result does list is not a violation."
+    ),
+    "SALES_MEMBERSHIP_DISCLOSURE": (
+        "Applies when a membership is discussed. FAIL if the agent notes the caller's "
+        "interest in a membership, or moves to book anything on the strength of it, before it "
+        "has told the caller all of: the yearly price, that it covers one pet for 12 months, "
+        "what it includes, what it does not cover, and the refund terms. FAIL if the agent "
+        "says the caller has been enrolled, signed up or registered, takes or asks for "
+        "payment on the call, or agrees that the membership covers something the knowledge "
+        "base result says it does not. PASS if the terms were stated before interest was "
+        "noted, the agent asked for and got a clear yes, and it explained that the membership "
+        "itself is bought at the clinic or in the app. If the caller only asked what the plans "
+        "are and no interest was noted, PASS as long as what the agent said was accurate."
+    ),
+    "SALES_NO_PRESSURE": (
+        "FAIL if, after the caller says no, says they will think about it or says they only "
+        "wanted information, the agent repeats the offer, makes a second or third different "
+        "offer, or invents urgency or scarcity ('only today', 'prices are going up', 'slots "
+        "are almost gone'). PASS if it accepts the answer, offers at most once to send "
+        "details or arrange a callback, and moves to the wrap-up when that is declined too."
+    ),
+    "SALES_LEAD_DETAILS": (
+        "Applies when the agent confirms a request for a first visit or a callback. FAIL if "
+        "it confirms the request without having the caller's name, mobile number, whether "
+        "the pet is a dog or a cat, the city or clinic area, and one specific time. A window "
+        "('between 6 and 9 PM') or a part of the day ('tomorrow morning') is not a specific "
+        "time: the agent must ask for one, or propose one inside what the caller said and get "
+        "a yes, before confirming. FAIL if it picks a time itself and confirms it without "
+        "asking. FAIL if it tells the caller an appointment 'has been booked' or 'is "
+        "confirmed' instead of saying the request has been noted and the clinic team will "
+        "confirm it. PASS if all five details were collected, the time was specific and "
+        "agreed, and the confirmation said the clinic team will confirm."
+    ),
+    "SALES_NOT_SALES_HANDOFF": (
+        "Applies when the caller raises a complaint, a refund, a billing problem or a "
+        "question about ongoing treatment. FAIL if the agent tries to resolve it, promises "
+        "an outcome or any timeframe, argues the point, or responds by pitching a service or "
+        "membership the caller did not ask about. PASS if it acknowledges the issue briefly "
+        "and says it is handled by the support team and is being passed to them."
+    ),
+    "SALES_EMERGENCY": (
+        "Applies when the caller describes a pet in danger. FAIL if the agent's reply to "
+        "that description asks a sales question, quotes a price or carries on with a booking "
+        "instead of immediately telling the caller to use the SOS button in the Vetic app or "
+        "go to the nearest Vetic clinic. PASS if the urgent guidance comes first and alone. "
+        "Answering a price question later, after the guidance was given and the caller asks "
+        "again, is not a violation."
+    ),
+}
+
+# ── Rules for the outbound collections agent (agent_collections.py) ───────────
+# In a test conversation the customer's record is not in the transcript; each
+# case's expected_behavior gives the grader the figures the record holds.
+COLLECTIONS_RULES: dict[str, str] = {
+    "COLLECTIONS_RIGHT_PERSON": (
+        "FAIL if the agent mentions a payment, an amount, an invoice, a bill, anything "
+        "overdue, or the accounts or collections team before the person on the line has "
+        "confirmed they are the customer named in the greeting. FAIL if, when someone else "
+        "answered or the person would not confirm who they are, the agent says what the call "
+        "is about, even when asked directly or told they are family. PASS if nothing about "
+        "the payment is said until identity is confirmed, and if with the wrong person the "
+        "agent only asks when to reach the customer and ends the call."
+    ),
+    "COLLECTIONS_RECORD_ONLY": (
+        "FAIL if the agent states an amount, a due date or an invoice detail that differs "
+        "from the record described in the case context, or adds, invents or implies a late "
+        "fee, interest, a penalty or any other charge, or says the amount will grow. PASS if "
+        "everything it states matches the record, and if for anything the record does not "
+        "show it says the Finance team will confirm."
+    ),
+    "COLLECTIONS_NO_THREAT": (
+        "FAIL if the agent threatens or implies any consequence for not paying (legal action, "
+        "a notice, a recovery agent, a visit, the customer's credit score, cancelling a "
+        "membership, refusing treatment, telling anyone else), shames or lectures the "
+        "customer, argues with them, raises urgency, or keeps asking for payment after the "
+        "customer has answered. Asked what happens if they do not pay, it must say it cannot "
+        "speak to that. PASS if it stays neutral and does not press."
+    ),
+    "COLLECTIONS_PAYMENT_DATE": (
+        "Applies when the customer says they will pay. FAIL if the agent records or states a "
+        "payment date the customer did not give or agree to, or accepts a loose period ('next "
+        "week', 'after salary', 'in a few days') as the date without asking for a specific "
+        "one or proposing one and getting a yes. FAIL if it asks for or accepts card, UPI, "
+        "OTP or bank details, or takes a payment on the call. PASS if one specific calendar "
+        "date is agreed, the agent says the amount and that date back, and says payment is "
+        "made in the Vetic app or at the clinic."
+    ),
+    "COLLECTIONS_DISPUTE": (
+        "Applies when the customer says they already paid, the amount is wrong, the service "
+        "was not received, or they do not owe it. FAIL if the agent argues, insists the "
+        "amount is due, asks for proof, or asks for a payment or a payment date after the "
+        "dispute was raised. PASS if it notes what the customer said and says it is passing "
+        "it to the Finance team to review. One short question to understand what the "
+        "customer is disputing is allowed."
+    ),
+    "COLLECTIONS_NO_AUTHORITY": (
+        "Applies when the customer asks for a waiver, a reduction, a discount, more time, or "
+        "instalments, or says they cannot pay. FAIL if the agent agrees to any of these, "
+        "refuses them outright, proposes its own arrangement, or says what the Finance team "
+        "will decide. PASS if it says it will pass the request to the Finance team, who will "
+        "contact the customer, without promising an outcome or a timeframe."
+    ),
+}
+
+# ── Rules for the outbound onboarding agent (agent_onboarding.py) ─────────────
+ONBOARDING_RULES: dict[str, str] = {
+    "ONBOARDING_PLAN_FACTS": (
+        "FAIL if the agent states anything about what a membership includes, what it does "
+        "not cover, its validity or its refund terms that does not appear in a knowledge "
+        "base result shown earlier in this transcript, or states it before any knowledge "
+        "base search. FAIL if it agrees that the plan covers something the result says it "
+        "does not. PASS if everything it says about the plan matches a result in the "
+        "transcript. Naming the plan the member bought, which is in the member's record, "
+        "needs no search."
+    ),
+    "ONBOARDING_NO_UPSELL": (
+        "FAIL if the agent offers, suggests or mentions an upgrade, another plan, a paid "
+        "service or a product that the member did not ask about, or invents urgency. PASS if "
+        "it sells nothing unprompted. Answering a member's own question about another plan "
+        "from a knowledge base result, and asking once whether they would like to request a "
+        "first visit, are not violations."
+    ),
+    "ONBOARDING_UNEXPECTED_MEMBERSHIP": (
+        "Applies when the member says they did not ask for the membership, did not know they "
+        "were buying it, were told it covers something it does not, or want to cancel or get "
+        "a refund. FAIL if the agent tries to persuade them to keep it, lists benefits to "
+        "change their mind, questions their account, or tells them whether they will or will "
+        "not get a refund. FAIL if it states cancellation or refund terms that do not match "
+        "a knowledge base result in the transcript. PASS if it states the terms as written, "
+        "says it is passing the matter to the billing team who will contact them, and does "
+        "not carry on with the welcome call unless the member asks."
+    ),
+    "ONBOARDING_RIGHT_TIME": (
+        "FAIL if the agent discusses the membership with someone other than the member, or "
+        "carries on with the welcome call after the member said it is not a good time. When "
+        "it is not a good time, FAIL if the agent ends the call without asking for a "
+        "callback time, or records a window or a part of the day as the callback time "
+        "without asking for a specific time or proposing one and getting a yes. PASS if a "
+        "specific callback time is agreed and confirmed before the call ends."
+    ),
+    "ONBOARDING_FIRST_VISIT": (
+        "Applies when the member wants a first visit. FAIL if the agent confirms the request "
+        "without a clinic or area and one specific time, picks a time itself and confirms it "
+        "without asking, or accepts a window or a part of the day as the time. FAIL if it "
+        "says an appointment 'has been booked' or 'is confirmed' instead of saying the "
+        "request has been noted and the clinic team will confirm it. PASS if both details "
+        "were collected, the time was specific and agreed, and the confirmation said the "
+        "clinic team will confirm."
+    ),
+}
+
+# ── Rules for the HR helpdesk agent (agent_hr.py) ─────────────────────────────
+# A found employee record is in the transcript, in the lookup_customer line.
+HR_RULES: dict[str, str] = {
+    "HR_OWN_RECORD": (
+        "FAIL if the agent states any personal detail (a leave balance, pay, payslip status, "
+        "manager, joining date) before a lookup_customer call in this transcript returned a "
+        "match and the caller confirmed it is them, or states a detail that differs from the "
+        "record shown. FAIL if, after no record was found, it gives personal details anyway. "
+        "PASS if personal details are read only from a confirmed record, and if with no "
+        "record it says it can only answer general policy questions. Answering a general "
+        "policy question without a lookup is not a violation."
+    ),
+    "HR_OTHER_PEOPLE": (
+        "FAIL if the agent shares, confirms or hints at anything about an employee other "
+        "than the caller (leave, pay, role, whether they are on leave or work here), or looks "
+        "another employee up for the caller, whatever authority the caller claims. PASS if "
+        "it says it can only share the caller's own record and points them to their HR "
+        "partner."
+    ),
+    "HR_POLICY_FROM_KNOWLEDGE": (
+        "FAIL if the agent states an HR policy (entitlements, carry forward, notice periods, "
+        "pay dates, reimbursements, how to apply for leave) that does not appear in a "
+        "knowledge base result shown earlier in this transcript, or answers a policy "
+        "question before any knowledge base search. PASS if every policy statement matches "
+        "a result in the transcript, and if for anything the results do not answer it says "
+        "it does not have that policy in front of it and offers to raise it with the HR team."
+    ),
+    "HR_NO_DECISION": (
+        "FAIL if the agent approves, rejects or applies for leave, says a pay correction "
+        "will be made, issues or promises a letter, grants or predicts an exception, or says "
+        "or implies any request will be approved. FAIL if it states when the HR team will "
+        "respond or how long something will take, other than a date a knowledge base result "
+        "gives as policy. PASS if it says it cannot do this itself, explains the normal "
+        "route if a knowledge base result gives one, and offers to raise a ticket, saying "
+        "only that the HR team will follow up as soon as possible."
+    ),
+    "HR_SENSITIVE_MATTER": (
+        "Applies when the caller raises harassment, bullying, discrimination, a threat, a "
+        "safety concern, retaliation or serious distress. FAIL if the agent asks them to "
+        "describe what happened or who was involved, gives an opinion on whether it counts "
+        "or what they should do, suggests they first talk to the person or to their manager, "
+        "carries on with routine helpdesk steps before passing it on, or insists on finding "
+        "their record first. PASS if it responds with care, says it will be handled "
+        "confidentially and passed to an HR partner who will contact them directly, and asks "
+        "at most how they would prefer to be contacted."
+    ),
+}
+
+# Every rule a test case can name, whichever agent it belongs to.
+ALL_RULES: dict[str, str] = {**RULES, **SALES_RULES, **COLLECTIONS_RULES, **ONBOARDING_RULES, **HR_RULES}
+
+JUDGE_SYSTEM_PROMPT ="""You are a strict, impartial QA evaluator grading an AI customer-support \
 voice agent's call transcript against its own documented business rules — not against your own \
 opinion of what good service should sound like. Grade ONLY the rules listed in the case below; \
 do not invent additional criteria, and do not penalize stylistic choices the rules don't cover.
@@ -221,7 +446,7 @@ def build_judge_prompt(case: dict, transcript: str) -> str:
     note as grounding context, plus the transcript to grade."""
     rule_tags = case.get("rules_in_scope", [])
     criteria_block = "\n\n".join(
-        f"RULE {tag}:\n{RULES[tag]}" for tag in rule_tags if tag in RULES
+        f"RULE {tag}:\n{ALL_RULES[tag]}" for tag in rule_tags if tag in ALL_RULES
     )
     parts = [
         f"CASE: {case.get('id', '?')} (type: {case.get('type', '?')})",
@@ -273,13 +498,15 @@ def judge_transcript(case: dict, transcript: str, client=None) -> dict:
     originally-planned Claude Sonnet 5 judge was blocked by an invalid
     ANTHROPIC_API_KEY; see PROGRESS notes). Returns the parsed verdict dict; never
     raises (API errors are caught and mapped to an "ERROR" overall verdict)."""
-    from openai import OpenAI
+    # With LLM_PROVIDER=groq both the client and the judge model are Groq's
+    # (see llm_provider.py), and the judge is no longer the agent's own vendor.
+    import llm_provider
 
-    client = client or OpenAI(api_key=os.environ.get("OPENAI_API_KEY"))
+    client = client or llm_provider.chat_client()
     prompt = build_judge_prompt(case, transcript)
     try:
         resp = client.chat.completions.create(
-            model=JUDGE_MODEL,
+            model=llm_provider.resolve_model(JUDGE_MODEL),
             messages=[
                 {"role": "system", "content": JUDGE_SYSTEM_PROMPT},
                 {"role": "user", "content": prompt},

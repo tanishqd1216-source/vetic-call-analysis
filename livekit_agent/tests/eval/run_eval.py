@@ -55,14 +55,20 @@ import agent_outbound  # noqa: E402
 import agent_inbound  # noqa: E402
 import rubric  # noqa: E402
 
-from openai import OpenAI
+import llm_provider  # noqa: E402
 
-AGENT_MODEL = "gpt-4o-mini"       # matches production (agent_outbound.py / agent_inbound.py)
-CUSTOMER_MODEL = "gpt-4o-mini"    # simulated customer persona
+# With LLM_PROVIDER=groq these OpenAI names are swapped for Groq's models.
+AGENT_MODEL = llm_provider.resolve_model("gpt-4o-mini")     # matches production (agent_outbound.py / agent_inbound.py)
+CUSTOMER_MODEL = llm_provider.resolve_model("gpt-4o-mini")  # simulated customer persona
+# Extra request settings for those models (how long a thinking model thinks).
+MODEL_OPTIONS = llm_provider.request_options("gpt-4o-mini")
+# A model that thinks first spends part of its allowance on thinking.
+AGENT_MAX_TOKENS = llm_provider.reply_allowance("gpt-4o-mini", 150)
+CUSTOMER_MAX_TOKENS = llm_provider.reply_allowance("gpt-4o-mini", 100)
 MAX_TURNS = 10                    # llm_customer cap; scripted cases are bounded by their own list
 DEFAULT_OUTBOUND_CUSTOMER = "9000000001"  # fixture identity used when a case doesn't set one
 
-client = OpenAI(api_key=os.environ.get("OPENAI_API_KEY"))
+client = llm_provider.chat_client()
 
 KNOWLEDGE_PATH = REPO_ROOT / "knowledge" / "faq_and_flow.txt"
 FAQ_TEXT = KNOWLEDGE_PATH.read_text(encoding="utf-8") if KNOWLEDGE_PATH.exists() else ""
@@ -746,7 +752,7 @@ def agent_turn(agent_messages: list, tools: list) -> tuple:
         agent_messages.append({"role": "system", "content": msg})
     resp = client.chat.completions.create(
         model=AGENT_MODEL, messages=agent_messages, tools=tools, tool_choice="auto",
-        max_tokens=150, temperature=0.0,
+        max_tokens=AGENT_MAX_TOKENS, temperature=0.0, **MODEL_OPTIONS,
     )
     for _ in guard_messages:
         agent_messages.pop()
@@ -760,11 +766,8 @@ def agent_turn(agent_messages: list, tools: list) -> tuple:
         agent_messages.append({
             "role": "assistant",
             "content": msg.content or "",
-            "tool_calls": [
-                {"id": tc.id, "type": "function",
-                 "function": {"name": tc.function.name, "arguments": tc.function.arguments}}
-                for tc in msg.tool_calls
-            ],
+            # Whole, with anything the provider attached (see llm_provider).
+            "tool_calls": [llm_provider.tool_call_message(tc) for tc in msg.tool_calls],
         })
         for tc in msg.tool_calls:
             name = tc.function.name
@@ -843,7 +846,7 @@ def agent_turn(agent_messages: list, tools: list) -> tuple:
             agent_messages.append({"role": "tool", "tool_call_id": tc.id, "content": result_text})
         resp = client.chat.completions.create(
             model=AGENT_MODEL, messages=agent_messages, tools=tools, tool_choice="auto",
-            max_tokens=150, temperature=0.0,
+            max_tokens=AGENT_MAX_TOKENS, temperature=0.0, **MODEL_OPTIONS,
         )
         if resp.usage:
             in_tok += resp.usage.prompt_tokens
@@ -953,7 +956,8 @@ def simulate_case(case: dict, direction: str, base_rules: str, call_flow: str) -
             if call_ended:
                 break
             cust_resp = client.chat.completions.create(
-                model=CUSTOMER_MODEL, messages=customer_messages, max_tokens=100, temperature=0.6,
+                model=CUSTOMER_MODEL, messages=customer_messages, max_tokens=CUSTOMER_MAX_TOKENS,
+                temperature=0.6, **MODEL_OPTIONS,
             )
             cust_text = (cust_resp.choices[0].message.content or "").strip()
             transcript_lines.append(f"USER: {cust_text}")
@@ -1042,7 +1046,9 @@ def write_local_artifact(direction: str, label: str, prompt_hash: str, results: 
         "direction": direction,
         "label": label,
         "promptHash": prompt_hash,
-        "judgeModel": rubric.JUDGE_MODEL,
+        # The model that actually graded: with another provider selected,
+        # rubric.JUDGE_MODEL is swapped for that provider's model.
+        "judgeModel": llm_provider.resolve_model(rubric.JUDGE_MODEL),
         "agentModel": AGENT_MODEL,
         "generatedAt": datetime.datetime.now().isoformat(),
         "results": results,
