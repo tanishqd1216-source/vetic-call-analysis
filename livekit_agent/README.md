@@ -177,6 +177,11 @@ Covers the dashboard client code and path resolution only (no network, no API ke
 
 Correctness and business-rule compliance are graded automatically, not just tested by hand: see
 `tests/eval/` — `rubric.py` defines the tagged business rules an LLM judge grades against,
-`run_langsmith_eval.py` runs simulated calls through LangSmith as reference datasets/experiments.
+`run_eval.py` runs the golden sets as simulated calls and saves each run under `tests/eval/results/`.
+The same rules grade test calls in Agent Studio (`tools/simulation_runner.py`) and every real call
+(`tools/call_reviewer.py`), with results shown in the Meridian dashboard. `run_langsmith_eval.py`
+is an optional runner that records inbound and outbound runs as LangSmith experiments; it is not
+part of the normal flow, and LangSmith call tracing is off unless `LANGSMITH_TRACING` is set. The
+reasons are in [`../EVAL_TOOLING_DECISION.md`](../EVAL_TOOLING_DECISION.md).
 Real, live-verified numbers and the story of what the eval harness itself got wrong along the way
 are in [`../CASE_STUDY.md`](../CASE_STUDY.md).
