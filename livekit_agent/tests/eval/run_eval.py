@@ -1046,7 +1046,9 @@ def write_local_artifact(direction: str, label: str, prompt_hash: str, results: 
         "direction": direction,
         "label": label,
         "promptHash": prompt_hash,
-        "judgeModel": rubric.JUDGE_MODEL,
+        # The model that actually graded: with another provider selected,
+        # rubric.JUDGE_MODEL is swapped for that provider's model.
+        "judgeModel": llm_provider.resolve_model(rubric.JUDGE_MODEL),
         "agentModel": AGENT_MODEL,
         "generatedAt": datetime.datetime.now().isoformat(),
         "results": results,
