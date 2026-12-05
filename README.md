@@ -39,3 +39,7 @@ compliance-type gap that two independent fix attempts couldn't close).
   September 2026. Since December 2026 it shows evaluation again in a different form: an automatic
   review of every call, the Insights page, and test calls in Agent Studio. See
   [`EVAL_TOOLING_DECISION.md`](EVAL_TOOLING_DECISION.md) and the dashboard's own README.
+
+## License
+
+Released under the [MIT License](LICENSE).
