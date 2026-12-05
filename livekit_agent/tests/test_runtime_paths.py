@@ -11,7 +11,7 @@ import runtime_paths  # noqa: E402
 
 ALL_VARS = [
     "TICKET_DB_PATH", "RECORDINGS_DIR", "LATENCY_CSV_PATH",
-    "INBOUND_LATENCY_CSV_PATH", "DASHBOARD_STATE_PATH", "AGENT_ENV_FILE",
+    "INBOUND_LATENCY_CSV_PATH", "DASHBOARD_STATE_PATH", "OUTBOUND_DASHBOARD_STATE_PATH", "AGENT_ENV_FILE",
 ]
 
 
@@ -56,6 +56,12 @@ def test_shared_files_default_next_to_the_code_on_every_platform(monkeypatch, os
     # These never had a machine-specific default, and the agents and the
     # console must agree on them.
     monkeypatch.setattr(os, "name", os_name)
+    assert runtime_paths.dashboard_state() == os.path.join(runtime_paths.HERE, "dashboard_state.json")
+    assert runtime_paths.dashboard_state("outbound") == os.path.join(
+        runtime_paths.HERE, "dashboard_state_outbound.json",
+    )
+    monkeypatch.setenv("OUTBOUND_DASHBOARD_STATE_PATH", "/shared/outbound.json")
+    assert runtime_paths.dashboard_state("outbound") == "/shared/outbound.json"
     assert runtime_paths.dashboard_state() == os.path.join(runtime_paths.HERE, "dashboard_state.json")
     assert runtime_paths.env_file() == os.path.join(runtime_paths.HERE, ".env")
 

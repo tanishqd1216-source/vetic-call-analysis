@@ -338,6 +338,7 @@ async def update_config(request: Request):
 # _write_dashboard_state there) — this endpoint just reads it back for the browser.
 # Never written to from here, so the dashboard has no path back into the agent.
 INBOUND_STATE_PATH = runtime_paths.dashboard_state()
+OUTBOUND_STATE_PATH = runtime_paths.dashboard_state("outbound")
 _IDLE_STATE = {
     "active": False, "identified": False, "phase": "Idle",
     "category": "", "resolution": "",
@@ -346,16 +347,27 @@ _IDLE_STATE = {
 }
 
 
-@app.get("/api/inbound/state")
-async def get_inbound_state():
-    """Live state of whatever call agent_inbound.py is currently (or most recently) handling."""
-    if not os.path.exists(INBOUND_STATE_PATH):
+def _read_call_state(path: str) -> JSONResponse:
+    if not os.path.exists(path):
         return JSONResponse(_IDLE_STATE)
     try:
-        with open(INBOUND_STATE_PATH, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8") as f:
             return JSONResponse(json.load(f))
     except Exception as e:
         return JSONResponse({**_IDLE_STATE, "error": str(e)})
+
+
+@app.get("/api/inbound/state")
+async def get_inbound_state():
+    """Live state of whatever call agent_inbound.py is currently (or most recently) handling."""
+    return _read_call_state(INBOUND_STATE_PATH)
+
+
+@app.get("/api/outbound/state")
+async def get_outbound_state():
+    """The same for the outbound agent's call: its stage, the complaint category
+    and the resolution on offer, for the Call Progress panel on /outbound."""
+    return _read_call_state(OUTBOUND_STATE_PATH)
 
 
 # --- Advanced Data Endpoints ---

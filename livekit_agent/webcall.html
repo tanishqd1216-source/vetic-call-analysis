@@ -675,6 +675,53 @@
       word-wrap: break-word;
     }
 
+    /* Call Progress — the stage stepper from inbound_dashboard.html, fed by the
+       outbound agent's own /api/outbound/state. */
+    .phase-track {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 6px;
+      margin-top: 14px;
+    }
+
+    .phase-chip {
+      flex: none;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 6px 12px;
+      border-radius: 20px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      white-space: nowrap;
+      transition: all .2s ease;
+    }
+
+    .phase-chip.active {
+      background: var(--series-1);
+      border-color: var(--series-1);
+      color: #fff;
+      box-shadow: 0 2px 8px rgba(42, 120, 214, 0.35);
+    }
+
+    .phase-chip.done {
+      color: var(--series-2);
+      border-color: var(--series-2);
+      background: rgba(36, 201, 138, 0.1);
+    }
+
+    .phase-chip.ended {
+      background: var(--st-critical);
+      border-color: var(--st-critical);
+      color: #fff;
+    }
+
+    .profile-value.empty {
+      color: var(--text-muted);
+      font-style: italic;
+    }
+
     /* Live Latency widget — mirrors the embedded panel in inbound_dashboard.html,
        pointed at the outbound agent's own /api/latency_live feed. */
     details.lat-details {
@@ -994,6 +1041,29 @@
           </div>
         </div>
 
+        <!-- Call Progress: the stage the outbound agent reports the call is at,
+             read from /api/outbound/state (the same panel as inbound_dashboard.html) -->
+        <div class="profile-card" id="progress-card">
+          <div class="profile-header">
+            <h3>📍 Call Progress</h3>
+            <span class="profile-badge" id="progress-badge"></span>
+          </div>
+          <div class="profile-name-sub" id="progress-idle">No call yet. The stages fill in once a call starts.</div>
+          <div id="progress-live" style="display: none;">
+            <div class="phase-track" id="phase-track"></div>
+            <div class="profile-grid">
+              <div class="profile-field">
+                <span class="profile-label">Detected category</span>
+                <span class="profile-value" id="progress-category"></span>
+              </div>
+              <div class="profile-field">
+                <span class="profile-label">Resolution being offered</span>
+                <span class="profile-value" id="progress-resolution"></span>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- Customer Profile -->
         <div class="profile-card" id="profile-card" style="display: none;">
           <div class="profile-header">
@@ -1047,10 +1117,13 @@
               <span class="profile-value" id="profile-city"></span>
             </div>
           </div>
+        </div>
 
-          <!-- Live Latency (same widget as inbound_dashboard.html, reading the
-               outbound agent's own latency log via /api/latency_live) -->
-          <details class="lat-details">
+        <!-- Live Latency (same widget as inbound_dashboard.html, reading the
+             outbound agent's own latency log via /api/latency_live). Outside the
+             customer card and open, so it is on the page whether or not a
+             customer record was found. -->
+        <details class="lat-details" open>
       <summary>⚡ Live Latency</summary>
       <div class="lat-body">
         <div id="lat-idle-banner" class="lat-card" style="display:none;"></div>
@@ -1109,7 +1182,6 @@
         </div>
       </div>
     </details>
-      </div>
       </div>
 
       <div class="col-side">
@@ -1987,6 +2059,53 @@
 
     pollLatency();
     setInterval(pollLatency, 1500);
+
+    // ── Call Progress (read-only; the outbound agent reports its stage, the
+    // console serves it at /api/outbound/state) ──
+    const PROGRESS_PHASES = ["Introduction", "Listening", "Resolution Lookup", "Offering Resolution", "Wrapping Up", "Ended"];
+
+    function renderProgressTrack(phase) {
+      const track = document.getElementById('phase-track');
+      track.innerHTML = '';
+      const wanted = String(phase || '').trim().toLowerCase();
+      const idx = PROGRESS_PHASES.findIndex(p => p.toLowerCase() === wanted);
+      PROGRESS_PHASES.forEach((p, i) => {
+        const chip = document.createElement('span');
+        chip.className = 'phase-chip';
+        if (p === 'Ended' && i === idx) chip.classList.add('ended');
+        else if (i === idx) chip.classList.add('active');
+        else if (idx > i) chip.classList.add('done');
+        chip.textContent = p;
+        track.appendChild(chip);
+      });
+    }
+
+    function setProgressText(id, value, emptyLabel) {
+      const el = document.getElementById(id);
+      el.textContent = value || emptyLabel;
+      el.classList.toggle('empty', !value);
+    }
+
+    async function pollProgress() {
+      let data;
+      try {
+        const res = await fetch('/api/outbound/state', { cache: 'no-store' });
+        data = await res.json();
+      } catch (e) {
+        return;
+      }
+      const seen = Boolean(data.updated_at);
+      document.getElementById('progress-idle').style.display = seen ? 'none' : 'block';
+      document.getElementById('progress-live').style.display = seen ? 'block' : 'none';
+      document.getElementById('progress-badge').textContent = data.active ? 'Live' : (seen ? 'Last call' : '');
+      if (!seen) return;
+      renderProgressTrack(data.phase || 'Introduction');
+      setProgressText('progress-category', data.category, 'Not yet detected');
+      setProgressText('progress-resolution', data.resolution, 'Not yet offered');
+    }
+
+    pollProgress();
+    setInterval(pollProgress, 1500);
   </script>
 </body>
 

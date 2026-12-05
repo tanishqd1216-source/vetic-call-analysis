@@ -176,10 +176,10 @@
     ]
   },
   "outbound": {
-    "agent_instructions_sha256": "8076f4273fc3f9b647339821c3f2ce85ce0523dfd6ef19eaa6ff67a4e50b1244",
+    "agent_instructions_sha256": "6d0067c196706f9df14e715e8a54afdcd0e39a0cd08fecee0d90b7ff4f9608bd",
     "base_rules": {
-      "chars": 7192,
-      "sha256": "33f820e0814fc06a80482f332707954581bcff7688b70011568475d33748deb1"
+      "chars": 8018,
+      "sha256": "2842a9182d1b077262606ec4e2e7747a7b910993e3b255fa6038334a6d7185f1"
     },
     "call_flow": {
       "chars": 24040,
@@ -220,28 +220,28 @@
     },
     "prompts": {
       "grooming": {
-        "chars": 31565,
-        "sha256": "8076f4273fc3f9b647339821c3f2ce85ce0523dfd6ef19eaa6ff67a4e50b1244"
+        "chars": 32391,
+        "sha256": "6d0067c196706f9df14e715e8a54afdcd0e39a0cd08fecee0d90b7ff4f9608bd"
       },
       "no_fields": {
-        "chars": 31417,
-        "sha256": "53645a1de6fdd52d5cb1ab8d5a71a05f1b61d38ccff638dd60c64d30000ede44"
+        "chars": 32243,
+        "sha256": "01dbd283c97c9667d3a10215d5f6839b9f33ddcda42f2dea09699cbe54226509"
       },
       "no_record": {
-        "chars": 31238,
-        "sha256": "ef9e739dbea4439f8b0dfb406900805af8ae43bb670fe1a537e70fb602157282"
+        "chars": 32064,
+        "sha256": "49d2a39b3aa836d16056ccce2644dc8172c76d4c3914c17633c80d6bba4076d4"
       },
       "opd": {
-        "chars": 31496,
-        "sha256": "08c7267819f0521bdfde8915bb9963e05eab08d3857dcaa46ca46a26d500cf09"
+        "chars": 32322,
+        "sha256": "775d200acee9145b07150b396ef4e3594bbe21c5cbd4bdddbe3eb1d3360eae4f"
       },
       "other_service": {
-        "chars": 31476,
-        "sha256": "7f6ce4d8a1bfdd26bfc42aed0f161a5d28b7006d6f98ed7f86e7569955798f7d"
+        "chars": 32302,
+        "sha256": "a0cc9baee317693fff387e631ae7312e9ae4328ccfe4e8736f1a01e4e7cc6f63"
       },
       "pet_name_nan": {
-        "chars": 31474,
-        "sha256": "8c15a42ab66bda1a3a7ff0bc6f07781253ceac24a62dae44386cbe1a6070816b"
+        "chars": 32300,
+        "sha256": "24022d6113e7dcd04faf168f3ac7a1b1928e4db0f2c91f0294523bc182d0b99d"
       }
     },
     "tools": [
@@ -279,6 +279,34 @@
         "parameters": {
           "properties": {},
           "title": "EndCallArgs",
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "description": "One-way reporting hook for an internal live ops dashboard — call this silently\nwhenever you move into a new phase of the call (Listening, Resolution Lookup,\nOffering Resolution, Wrapping Up), per the DASHBOARD REPORTING RULE. Purely for\nobservability: it has no effect on the conversation, nothing is read back from\nit, and the caller must never be told about it.",
+        "name": "report_dashboard_state",
+        "parameters": {
+          "properties": {
+            "category": {
+              "default": "",
+              "title": "Category",
+              "type": "string"
+            },
+            "phase": {
+              "title": "Phase",
+              "type": "string"
+            },
+            "resolution": {
+              "default": "",
+              "title": "Resolution",
+              "type": "string"
+            }
+          },
+          "required": [
+            "phase"
+          ],
+          "title": "ReportDashboardStateArgs",
           "type": "object"
         },
         "type": "function"

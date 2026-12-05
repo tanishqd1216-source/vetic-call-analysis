@@ -233,8 +233,9 @@ def build_snapshot(agent_dir: str = DEFAULT_AGENT_DIR) -> dict:
     for name, value in _ENV_DEFAULTS.items():
         os.environ[name] = value
     scratch = tempfile.mkdtemp(prefix="agent-snapshot-")
-    # The inbound agent writes its live dashboard state on construction.
+    # Both agents write their live dashboard state on construction.
     os.environ["DASHBOARD_STATE_PATH"] = os.path.join(scratch, "dashboard_state.json")
+    os.environ["OUTBOUND_DASHBOARD_STATE_PATH"] = os.path.join(scratch, "dashboard_state_outbound.json")
 
     previous_cwd = os.getcwd()
     sys.path.insert(0, agent_dir)

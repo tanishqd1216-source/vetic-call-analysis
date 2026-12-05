@@ -89,6 +89,8 @@ feedback about a recent grooming appointment.
 """
     + INTERRUPTION_HANDLING_RULE
     + NO_ETA_RULE
+    + """- DASHBOARD REPORTING RULE: Silently call the report_dashboard_state tool whenever you move into a new phase of the call, so an internal ops dashboard can track progress — this has NO effect on the conversation and the customer must NEVER be told about it or hear it mentioned. Call it: (1) with phase="Listening" right after Step 1C of the INTRODUCTION, once you have invited them to share what happened, (2) with phase="Resolution Lookup" and the matched category name right when you identify the complaint category and begin RESOLUTION, (3) with phase="Offering Resolution" and a short one-sentence summary of the resolution right after you state it to the customer, and (4) with phase="Wrapping Up" right before CONCLUSION. Never skip these calls, and never let them delay or change what you actually say to the customer.
+"""
 )
 
 # Consolidated call flow (the four Twilio stages, rewritten WITHOUT spoken control tags).
@@ -324,6 +326,8 @@ DEFINITION = AgentDefinition(
     # Vetic already knows who it is calling and why, so the customer record is
     # loaded before the call and is in the prompt from the first word.
     customer_context="preloaded",
+    # The call's stage is tracked for the Call Progress panel on the calling page.
+    ops_dashboard=True,
     prompt=Prompt(base_rules=BASE_RULES, call_flow=CALL_FLOW, assembler="vetic_service_recovery"),
     greeting=Greeting(
         named="Good morning, am I speaking with {name}? This is Aarya calling from Vetic.",
@@ -341,7 +345,7 @@ DEFINITION = AgentDefinition(
     ),
     # Tuned for speed on outbound calls; see agent_runtime.turn_handling_spec.
     turn_taking=TurnTaking(endpointing_max_delay=1.5, turn_detector_unlikely_threshold={"en": 0.40}),
-    tools=("book_appointment", "end_call", "search_knowledge_base"),
+    tools=("book_appointment", "end_call", "report_dashboard_state", "search_knowledge_base"),
 )
 
 
