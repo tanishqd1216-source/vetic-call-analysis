@@ -103,6 +103,47 @@ def test_long_passages_are_cut_down_to_their_lines():
     assert suites._chunks("## A\none\n## B\ntwo") == ["## A\none", "## B\ntwo"]
 
 
+def say_and_call(text, name, **args):
+    message = call(name, **args)
+    message.content = text
+    return message
+
+
+def test_a_stage_report_after_words_ends_the_agents_turn_as_it_does_on_a_call():
+    """call_stage.needs_reply: the simulator must stop where a live call stops,
+    or it would grade replies a real customer never hears."""
+    model = FakeModel([
+        say_and_call("Could you please share what happened?", "report_dashboard_state", phase="Listening"),
+        # The customer's next line is answered by a report with no words, so the model is asked again.
+        call("report_dashboard_state", phase="Resolution Lookup", category="Grooming injury"),
+        say_and_call("I would like to offer a free consultation.", "report_dashboard_state", phase="Offering Resolution"),
+        call("end_call"),
+    ])
+    result = suites.simulate_case(scripted("Yes, we can talk.", "He got a cut.", "Okay, bye."), SALES, SUITE, model)
+
+    assert len(model.requests) == 4
+    lines = [line for line in result["transcript"].splitlines() if not line.lstrip().startswith("[tool:")]
+    assert lines[1:5] == [
+        "USER: Yes, we can talk.",
+        "AARYA: Could you please share what happened?",
+        "USER: He got a cut.",
+        "AARYA: I would like to offer a free consultation.",
+    ]
+
+
+def test_a_missing_category_asked_for_after_words_does_not_bring_a_third_reply():
+    model = FakeModel([
+        say_and_call("I would like to offer a free consultation.", "report_dashboard_state", phase="Offering Resolution"),
+        call("report_dashboard_state", phase="Offering Resolution", category="Grooming injury"),
+        call("end_call"),
+    ])
+    result = suites.simulate_case(scripted("He got a cut.", "Okay, bye."), SALES, SUITE, model)
+
+    assert len(model.requests) == 3
+    assert model.requests[1]["messages"][-1]["content"].endswith("say nothing more and wait for the customer.")
+    assert "asked for the category" in result["transcript"]
+
+
 def test_a_booking_goes_through_the_same_check_as_a_live_call():
     """The runner refuses a window and a hang-up with the booking half done,
     exactly as agent_runtime.py does: both use booking.py."""
