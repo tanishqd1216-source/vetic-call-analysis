@@ -34,7 +34,8 @@ from livekit.agents.voice import Agent, AgentSession
 import runtime_paths
 from agent_definition import AgentDefinition
 from booking import BookingDesk
-from call_stage import NOTED, StageReports, needs_reply, told_to_wait
+from call_stage import NOTED, StageReports, StageTracker, needs_reply, told_to_wait
+from stage_category import CategoryFinder
 
 try:  # livekit-agents 1.9; without it a stage report is answered the old way
     from livekit.agents import ToolResult
@@ -318,6 +319,13 @@ class ConfiguredAgent(Agent):
         self._heard_agent_lines: set[str] = set()  # ids of the agent's lines the booking desk has heard
 
         self._dashboard_state: dict | None = None
+        # The call's stage is worked out in code (call_stage.StageTracker) and its
+        # category found beside the call (stage_category.py), so no model request
+        # stands between the customer and a reply. A definition that still lists
+        # report_dashboard_state keeps the old way: the model reports its stage.
+        self._stages_in_code = definition.ops_dashboard and "report_dashboard_state" not in definition.tools
+        self.stages = StageTracker()
+        self.category_finder = CategoryFinder(definition.prompt.call_flow, self._category_found, self._log)             if self._stages_in_code else None
         if definition.ops_dashboard:
             # Live ops-dashboard state — reset fresh for every new call (this is a new
             # instance per room), and written out immediately so the dashboard doesn't
@@ -366,6 +374,45 @@ class ConfiguredAgent(Agent):
             self._heard_agent_lines.add(item.id)
             self.booking.agent_spoke(getattr(item, "text_content", None) or "")
         self.booking.caller_spoke(getattr(new_message, "text_content", None) or "")
+
+    def call_line(self, role: str, text: str) -> None:
+        """A line said on the call, as the session records it. Moves the stage
+        on, and gives customer lines to the category finder."""
+        if not self._stages_in_code or not text:
+            return
+        if role == "assistant":
+            if self.stages.agent_said(text):
+                self._publish_stage()
+        elif role == "user":
+            # An inbound caller says their concern in reply to the greeting; an
+            # outbound customer only once the agent has asked about it.
+            look = self.definition.direction == "inbound" or self.stages.phase != "Introduction"
+            self.category_finder.heard(text, look=look)
+
+    def _category_found(self, category: str) -> None:
+        self._log.info("call category: %s", category)
+        self.stages.category_found(category)
+        self._publish_stage()
+
+    def _publish_stage(self) -> None:
+        """Put the worked-out stage on the calling page and the dashboard.
+        After the call has ended only a late category is added."""
+        state = self._dashboard_state
+        if state is None:
+            return
+        if state.get("active", True):
+            state["phase"] = self.stages.phase
+        if self.stages.category:
+            state["category"] = self.stages.category
+        if self.stages.resolution:
+            state["resolution"] = self.stages.resolution
+        state["updated_at"] = datetime.datetime.now().isoformat()
+        self._log.info("call stage: %s (category=%r)", state["phase"], state.get("category", ""))
+        self._write_dashboard_state()
+        try:
+            fire_event(get_job_context().room.name, self.definition.direction, "phase_change", state)
+        except Exception as e:
+            self._log.warning("could not report the call stage: %s", e)
 
     @property
     def owner_name(self) -> str:
@@ -419,13 +466,17 @@ class ConfiguredAgent(Agent):
             self._log.warning("failed to update instructions after lookup: %s", e)
 
         if self._dashboard_state is not None:
+            self.stages.identified()
             self._dashboard_state.update({
                 "identified": True,
                 "phase": "Listening",
                 "updated_at": datetime.datetime.now().isoformat(),
                 **parse_context_fields(user_context),
             })
-            self._write_dashboard_state()
+            if self._stages_in_code:
+                self._publish_stage()
+            else:
+                self._write_dashboard_state()
         return (
             "MATCH FOUND. Read the following details back to the caller in one short, "
             "plain sentence and ask them to confirm it's correct before proceeding:\n"
@@ -543,6 +594,8 @@ class ConfiguredAgent(Agent):
         async def book_appointment(appointment_type: str, day: str, time: str) -> str:
             """Book an appointment. This is the ONLY way to book one: saying it is booked does not book it. Call this as soon as the caller has said when they can come, whatever they said: one time, a window, or a part of the day. Pass `appointment_type` (for example "clinic visit", "video consultation", "grooming"), `day` in the caller's words (for example "tomorrow", "Saturday", "12 December") and `time` in the caller's words (for example "6 PM", "10:30 AM", "between 6 and 9 PM", "morning"). The tool checks the time. If it answers BOOKED, tell the caller the appointment is confirmed for that time. If it answers NOT BOOKED, nothing is booked: do what the answer says, and never tell the caller that anything is booked or confirmed."""
             booked, answer = self.booking.request(appointment_type, day, time)
+            if booked and self._stages_in_code and self.stages.booked():
+                self._publish_stage()
             log.info(
                 "book_appointment(%r, %r, %r) -> %s", appointment_type, day, time,
                 f"BOOKED {self.booking.booked.spoken}" if booked else answer.split(".")[0],
@@ -713,6 +766,10 @@ async def run_call(ctx: JobContext, resolved, mcp_servers_task: "asyncio.Future 
         text = getattr(item, "text_content", None)
         if role and text:
             log.info(f"[transcript] {role}: {text!r}")
+            try:
+                agent.call_line(role, text)
+            except Exception as e:  # stage tracking must never break a call
+                log.warning("call stage update failed: %s", e)
             if role in ("user", "assistant"):
                 fire_event(ctx.room.name, direction, "transcript", {
                     "seq": transcript_seq["n"],
