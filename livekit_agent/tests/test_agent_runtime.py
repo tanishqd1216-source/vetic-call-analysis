@@ -40,6 +40,15 @@ INBOUND = agent_inbound.DEFINITION
 PLAIN = dataclasses.replace(
     OUTBOUND, ops_dashboard=False, tools=("book_appointment", "end_call", "search_knowledge_base"),
 )
+# Definitions published before stages were worked out in code list the
+# reporting tool, and the model reports its own stage. The hosted dashboard may
+# still serve one, so that way keeps working.
+REPORTING_OUTBOUND = dataclasses.replace(
+    OUTBOUND, tools=tuple(sorted((*OUTBOUND.tools, "report_dashboard_state"))),
+)
+REPORTING_INBOUND = dataclasses.replace(
+    INBOUND, tools=tuple(sorted((*INBOUND.tools, "report_dashboard_state"))),
+)
 ROOM = "web-call-test"
 
 
@@ -260,7 +269,7 @@ def test_outbound_starts_with_the_customer_already_on_the_calling_page(tmp_path)
 
 
 def test_outbound_reports_its_stage(effects, tmp_path):
-    agent = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita", user_context=RECORD)
+    agent = agent_runtime.ConfiguredAgent(REPORTING_OUTBOUND, "prompt", "hello", "Kavita", user_context=RECORD)
     result = asyncio.run(tool(agent, "report_dashboard_state")(
         phase="Offering Resolution", category="Pet got a cut or injury during grooming session",
         resolution="A free clinic visit with a senior vet.",
@@ -278,7 +287,7 @@ def test_outbound_reports_its_stage(effects, tmp_path):
 def test_a_call_that_skipped_the_lookup_report_is_asked_for_its_category(effects, tmp_path):
     """The live outbound call of 2026-12-05 went from Listening straight to
     Offering Resolution, and ended with no category on the calling page."""
-    agent = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita", user_context=RECORD)
+    agent = agent_runtime.ConfiguredAgent(REPORTING_OUTBOUND, "prompt", "hello", "Kavita", user_context=RECORD)
     report = tool(agent, "report_dashboard_state")
     assert asyncio.run(report(phase="Listening")) == "noted"
     answer = asyncio.run(report(phase="Offering Resolution", resolution="A free clinic visit."))
@@ -327,7 +336,7 @@ def test_a_stage_report_after_the_agent_has_spoken_does_not_send_the_model_round
     """The live outbound call of 2026-12-05 (web-call-cff7349b): the agent asked
     "could you share what happened?", reported Listening, was sent round again
     by the tool's answer and offered a resolution before the customer spoke."""
-    agent = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita", user_context=RECORD)
+    agent = agent_runtime.ConfiguredAgent(REPORTING_OUTBOUND, "prompt", "hello", "Kavita", user_context=RECORD)
     report = tool(agent, "report_dashboard_state")
 
     agent._spoke_this_reply = True
@@ -413,7 +422,7 @@ def one_turn_on_the_real_reply_loop(monkeypatch, replies):
     (what the agent said, how many times the model was asked, the agent)."""
     model = ScriptedModel(replies)
     monkeypatch.setattr(agent_runtime, "build_llm", lambda *a, **k: model)
-    agent = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita", user_context=RECORD)
+    agent = agent_runtime.ConfiguredAgent(REPORTING_OUTBOUND, "prompt", "hello", "Kavita", user_context=RECORD)
 
     async def run():
         async with agent_runtime.AgentSession() as session:
@@ -461,11 +470,13 @@ def test_on_the_real_reply_loop_a_missing_category_is_fetched_without_more_talk(
     assert outbound_state(tmp_path)["category"] == CUT
 
 
-def test_both_agents_are_told_to_keep_passing_the_category():
+def test_neither_agent_reports_its_own_stage_any_more():
+    """Each report was one more model request before the agent spoke."""
     for module in (agent_inbound, agent_outbound):
-        prompt = module.build_instructions("", "")
-        assert 'phase="Offering Resolution", the matched category name again' in prompt
-        assert "pass it as category on every later call" in prompt
+        assert "report_dashboard_state" not in module.build_instructions("", "")
+        assert "DASHBOARD REPORTING RULE" not in module.build_instructions("", "")
+        assert "report_dashboard_state" not in module.DEFINITION.tools
+        assert module.DEFINITION.ops_dashboard is True
 
 
 def test_inbound_starts_with_a_fresh_dashboard_state_and_an_agent_without_stage_tracking_has_none(tmp_path):
@@ -487,7 +498,7 @@ def test_inbound_starts_with_a_fresh_dashboard_state_and_an_agent_without_stage_
 
 
 def test_report_dashboard_state_records_the_phase(effects, tmp_path):
-    agent = agent_runtime.ConfiguredAgent(INBOUND, "prompt", "hello")
+    agent = agent_runtime.ConfiguredAgent(REPORTING_INBOUND, "prompt", "hello")
     result = asyncio.run(tool(agent, "report_dashboard_state")(
         phase="Resolution Lookup", category="Rash or allergy after grooming",
     ))
@@ -917,7 +928,7 @@ def test_an_outbound_call_is_set_up_from_its_definition(monkeypatch, customer_db
     assert set(session.handlers) == EXPECTED_HANDLERS
     assert agent.instructions == agent_outbound.build_instructions(RECORD, "Kavita")
     assert [t.info.name for t in agent.tools] == [
-        "book_appointment", "end_call", "report_dashboard_state", "search_knowledge_base",
+        "book_appointment", "end_call", "search_knowledge_base",
     ]
     assert agent._dashboard_state["identified"] is True and agent._dashboard_state["pet"] == "Bruno"
     assert session.started_with["room"].name == ROOM
@@ -950,7 +961,7 @@ def test_an_inbound_call_is_set_up_from_its_definition(monkeypatch, customer_db)
     assert set(session.handlers) == EXPECTED_HANDLERS
     assert agent.instructions == agent_inbound.build_instructions()
     assert [t.info.name for t in agent.tools] == [
-        "book_appointment", "end_call", "lookup_customer", "report_dashboard_state",
+        "book_appointment", "end_call", "lookup_customer",
         "search_knowledge_base", "use_caller_id",
     ]
     assert session.said == ["Hello! Good morning, this is Aarya from Vetic Pet Care. How can I help you today?"]
@@ -1002,3 +1013,71 @@ def test_spoken_lines_are_sent_to_the_dashboard_in_order(monkeypatch, customer_d
         ("transcript", {"seq": 2, "role": "assistant", "text": "Thank you."}),
     ]
     assert all(call_id == ROOM and direction == "inbound" for call_id, direction, kind, _ in events if kind == "transcript")
+
+
+# ── Stages worked out in code ─────────────────────────────────────────────────
+
+def test_an_outbound_call_shows_its_stages_without_the_model_reporting_them(effects, tmp_path):
+    """No report_dashboard_state: the calling page follows what is said, and
+    the category comes from a request beside the call."""
+    agent = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita", user_context=RECORD)
+    assert "report_dashboard_state" not in [t.info.name for t in agent.tools]
+    asked = []
+
+    def ask(table, lines):
+        asked.append(list(lines))
+        return CUT if any("cut" in line for line in lines) else ""
+
+    agent.category_finder._ask = ask
+
+    async def call():
+        agent.call_line("assistant", "Good morning, am I speaking with Kavita?")
+        agent.call_line("user", "Yes, speaking.")  # before the story: not sent
+        agent.call_line("assistant", "The reason I'm reaching out is your grooming visit. Could you share what happened?")
+        agent.call_line("user", "Bruno came back with a cut on his ear.")
+        await agent.category_finder._running
+        agent.call_line("assistant", "I understand how upsetting that must be.")
+        agent.call_line("assistant", "I'm so sorry. I would like to offer a free OPD with a senior vet.")
+
+    asyncio.run(call())
+    assert asked == [["Yes, speaking.", "Bruno came back with a cut on his ear."]]
+    phases = [e[3]["phase"] for e in effects if e[2] == "phase_change"]
+    assert phases == ["Listening", "Listening", "Resolution Lookup", "Offering Resolution"]
+    written = outbound_state(tmp_path)
+    assert written["phase"] == "Offering Resolution" and written["category"] == CUT
+    assert written["resolution"] == "I would like to offer a free OPD with a senior vet."
+
+    # A booking settles it.
+    agent.booking.caller_spoke("Tomorrow at 6 PM works for me.")
+    answer = asyncio.run(tool(agent, "book_appointment")("clinic visit", "tomorrow", "6 PM"))
+    assert answer.startswith("BOOKED")
+    assert outbound_state(tmp_path)["phase"] == "Wrapping Up"
+
+
+def test_a_category_found_after_the_call_ended_is_still_added(effects, tmp_path):
+    agent = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita", user_context=RECORD)
+    agent.mark_dashboard_ended(reason="caller_disconnected")
+    agent._category_found(CUT)
+    written = outbound_state(tmp_path)
+    assert written["phase"] == "Ended" and written["active"] is False and written["category"] == CUT
+
+
+def test_an_inbound_call_asks_for_the_category_from_the_callers_first_line(effects):
+    agent = agent_runtime.ConfiguredAgent(INBOUND, "prompt", "hello")
+    asked = []
+    agent.category_finder._ask = lambda table, lines: asked.append(list(lines)) or ""
+
+    async def call():
+        agent.call_line("user", "My dog has a rash after grooming.")
+        await agent.category_finder._running
+
+    asyncio.run(call())
+    assert asked == [["My dog has a rash after grooming."]]
+
+
+def test_a_definition_that_still_lists_the_reporting_tool_keeps_the_old_way(effects):
+    agent = agent_runtime.ConfiguredAgent(REPORTING_OUTBOUND, "prompt", "hello", "Kavita", user_context=RECORD)
+    assert agent.category_finder is None
+    agent.call_line("assistant", "Could you share what happened?")
+    assert agent._dashboard_state["phase"] == "Introduction"
+    assert not [e for e in effects if e[2] == "phase_change"]

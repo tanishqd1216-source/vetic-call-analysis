@@ -102,7 +102,6 @@ NOT know who is calling, why, or anything about their account until they tell yo
 """
     + INTERRUPTION_HANDLING_RULE
     + """- CALL-DROP RECOVERY RULE: If the caller's speech trails off mid-sentence, sounds cut off, mentions a bad network/static, or is otherwise incomplete or unintelligible, do NOT treat this as them ending the call and do NOT invoke end_call. Instead say something like "Sorry, I think the line cut out for a second — could you repeat that?" and wait for their reply. Only end the call if they explicitly say goodbye or confirm they want to end, or after the system's own silence timeout.
-- DASHBOARD REPORTING RULE: Silently call the report_dashboard_state tool whenever you move into a new phase of the call, so an internal ops dashboard can track progress — this has NO effect on the conversation and the caller must NEVER be told about it or hear it mentioned. Call it: (1) with phase="Listening" right after you deliver the required feelings-acknowledgment in the LISTEN & UNDERSTAND stage (never before it — the acknowledgment always comes first), (2) with phase="Resolution Lookup" and the matched category name right when you identify the complaint category and begin RESOLUTION, (3) with phase="Offering Resolution", the matched category name again, and a short one-sentence summary of the resolution right after you state it to the caller, and (4) with phase="Wrapping Up" right before CONCLUSION. Once you know the category, pass it as category on every later call, so it is never left blank. Never skip these calls, and never let them delay or change what you actually say to the caller.
 """
 )
 
@@ -372,7 +371,7 @@ DEFINITION = AgentDefinition(
     # callers reading out a phone number pause more.
     turn_taking=TurnTaking(endpointing_max_delay=2.5),
     tools=(
-        "book_appointment", "end_call", "lookup_customer", "report_dashboard_state",
+        "book_appointment", "end_call", "lookup_customer",
         "search_knowledge_base", "use_caller_id",
     ),
 )

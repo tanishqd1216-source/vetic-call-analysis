@@ -93,7 +93,6 @@ CANONICAL_FIXTURE_SHA256 = "fd0844c306343f51c5543243c7c1fb3359edff353404c50bd6f5
     ({"tools": ["end_call", "lookup_customer"]}, "lookup"),
     ({"customer_context": "lookup"}, "lookup_customer or use_caller_id"),
     ({"tools": ["end_call", "report_dashboard_state"]}, "ops_dashboard"),
-    ({"ops_dashboard": True}, "ops_dashboard"),
     ({"prompt": {"base_rules": "", "call_flow": "x"}}, "base_rules"),
     ({"prompt": {"base_rules": "x", "call_flow": "y", "assembler": "nope"}}, "assembler"),
     ({"turn_taking": {"endpointing_max_delay": 0}}, "endpointing_max_delay"),
@@ -107,6 +106,14 @@ CANONICAL_FIXTURE_SHA256 = "fd0844c306343f51c5543243c7c1fb3359edff353404c50bd6f5
 def test_rejects_a_bad_definition(change, message):
     with pytest.raises(DefinitionError, match=message):
         AgentDefinition.from_dict(minimal(**change))
+
+
+def test_stage_tracking_no_longer_needs_the_reporting_tool():
+    """The stage is worked out in code now (call_stage.StageTracker); the
+    reporting tool, from before that, still needs ops_dashboard."""
+    assert AgentDefinition.from_dict(minimal(ops_dashboard=True)).ops_dashboard is True
+    both = AgentDefinition.from_dict(minimal(ops_dashboard=True, tools=["end_call", "report_dashboard_state"]))
+    assert "report_dashboard_state" in both.tools
 
 
 def test_rejects_missing_required_fields():

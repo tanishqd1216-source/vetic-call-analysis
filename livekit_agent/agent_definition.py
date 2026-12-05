@@ -384,5 +384,7 @@ def _validate(d: AgentDefinition) -> None:
         raise DefinitionError("customer_context 'lookup' needs lookup_customer or use_caller_id in tools")
     if d.customer_context != "lookup" and any(t in d.tools for t in _LOOKUP_TOOLS):
         raise DefinitionError("lookup_customer / use_caller_id need customer_context 'lookup'")
-    if ("report_dashboard_state" in d.tools) != d.ops_dashboard:
-        raise DefinitionError("report_dashboard_state and ops_dashboard must be enabled together")
+    # ops_dashboard alone tracks the call's stage in code (call_stage.StageTracker).
+    # The reporting tool, from before that, still needs it.
+    if "report_dashboard_state" in d.tools and not d.ops_dashboard:
+        raise DefinitionError("report_dashboard_state needs ops_dashboard")

@@ -1,9 +1,9 @@
 {
   "inbound": {
-    "agent_instructions_sha256": "effc9ee5da628f570a25f68fcf3dec960d7b9ae52e3afbc20ad544d75536debc",
+    "agent_instructions_sha256": "de81fc70975f7ebc09a4a2324daa4676170d51e160dc3c61dbfac33263924db1",
     "base_rules": {
-      "chars": 10568,
-      "sha256": "8c584d0ba1e35e7c39663d7781f5f1bfd03489ed154d199cab434c8002e4e955"
+      "chars": 9557,
+      "sha256": "684e42df832e4a20b363f377afdddf954cea755cc8a810828e8aad889ba6b6d5"
     },
     "call_flow": {
       "chars": 26731,
@@ -44,20 +44,20 @@
     },
     "prompts": {
       "call_start": {
-        "chars": 37301,
-        "sha256": "b0e9625fa300e44463b30df9aeb6391ab69bdc64e5e8527eb2ede074af1879bd"
+        "chars": 36290,
+        "sha256": "b6ff999d57f0ad71655870dacc28659a1d92d166c97cfd337e1f0c9599c3edc1"
       },
       "identified": {
-        "chars": 37761,
-        "sha256": "effc9ee5da628f570a25f68fcf3dec960d7b9ae52e3afbc20ad544d75536debc"
+        "chars": 36750,
+        "sha256": "de81fc70975f7ebc09a4a2324daa4676170d51e160dc3c61dbfac33263924db1"
       },
       "name_without_record": {
-        "chars": 37425,
-        "sha256": "2f274ee857df85846c64290c854ba42a1815626bc1c686ecd86e5cfb99287767"
+        "chars": 36414,
+        "sha256": "bee948dd119ac2adf825ab73b71dcc4a27e89e9ccfb8f1fa278c1dee5b287047"
       },
       "record_without_name": {
-        "chars": 37637,
-        "sha256": "4f1941abb13586ce11ba9c623567fb2dc9952758d2c5e6af9606d4271de4e63b"
+        "chars": 36626,
+        "sha256": "7863c1b1227eb70844f6ccd406f7bcbbb4349d3d43d3a67195e49eb70f356b1f"
       }
     },
     "tools": [
@@ -118,34 +118,6 @@
         "type": "function"
       },
       {
-        "description": "One-way reporting hook for an internal live ops dashboard — call this silently\nwhenever you move into a new phase of the call (Listening, Resolution Lookup,\nOffering Resolution, Wrapping Up), per the DASHBOARD REPORTING RULE. Pass\n`category`, the matched complaint category, as soon as you have identified it\nand again on every later call. Purely for observability: it has no effect on\nthe conversation, nothing is read back from it, and the caller must never be\ntold about it.",
-        "name": "report_dashboard_state",
-        "parameters": {
-          "properties": {
-            "category": {
-              "default": "",
-              "title": "Category",
-              "type": "string"
-            },
-            "phase": {
-              "title": "Phase",
-              "type": "string"
-            },
-            "resolution": {
-              "default": "",
-              "title": "Resolution",
-              "type": "string"
-            }
-          },
-          "required": [
-            "phase"
-          ],
-          "title": "ReportDashboardStateArgs",
-          "type": "object"
-        },
-        "type": "function"
-      },
-      {
         "description": "Search the company knowledge base for policies, pricing, and services (e.g. grooming, OPD, vaccinations). Call this BEFORE saying you don't know the answer.",
         "name": "search_knowledge_base",
         "parameters": {
@@ -176,10 +148,10 @@
     ]
   },
   "outbound": {
-    "agent_instructions_sha256": "10e0203a94cac1e903bc28a76cc3df6037f4b388b238bbca29998376aaf93db0",
+    "agent_instructions_sha256": "8076f4273fc3f9b647339821c3f2ce85ce0523dfd6ef19eaa6ff67a4e50b1244",
     "base_rules": {
-      "chars": 8148,
-      "sha256": "b07e0cb9be163c4b4067cbd3706209903bb41700fcf27734c11ac060b1825f3e"
+      "chars": 7192,
+      "sha256": "33f820e0814fc06a80482f332707954581bcff7688b70011568475d33748deb1"
     },
     "call_flow": {
       "chars": 24040,
@@ -220,28 +192,28 @@
     },
     "prompts": {
       "grooming": {
-        "chars": 32521,
-        "sha256": "10e0203a94cac1e903bc28a76cc3df6037f4b388b238bbca29998376aaf93db0"
+        "chars": 31565,
+        "sha256": "8076f4273fc3f9b647339821c3f2ce85ce0523dfd6ef19eaa6ff67a4e50b1244"
       },
       "no_fields": {
-        "chars": 32373,
-        "sha256": "437dcd7f479a4396c9c43464856ef73dd94bf9e773a96946fb205c6d994c113c"
+        "chars": 31417,
+        "sha256": "53645a1de6fdd52d5cb1ab8d5a71a05f1b61d38ccff638dd60c64d30000ede44"
       },
       "no_record": {
-        "chars": 32194,
-        "sha256": "3ed72a5434e7676f440b661e1536a82a7c699eaeb7fe27762dc5ad6ef37f53e3"
+        "chars": 31238,
+        "sha256": "ef9e739dbea4439f8b0dfb406900805af8ae43bb670fe1a537e70fb602157282"
       },
       "opd": {
-        "chars": 32452,
-        "sha256": "a4be5bb5bda6d3ca2004bde2318e0b505585a2cec5febd7dbb4d9e9e639efca2"
+        "chars": 31496,
+        "sha256": "08c7267819f0521bdfde8915bb9963e05eab08d3857dcaa46ca46a26d500cf09"
       },
       "other_service": {
-        "chars": 32432,
-        "sha256": "f6b20b98891329535f9623eec3862aac99be47ed8e66e86aa0424a80445ac693"
+        "chars": 31476,
+        "sha256": "7f6ce4d8a1bfdd26bfc42aed0f161a5d28b7006d6f98ed7f86e7569955798f7d"
       },
       "pet_name_nan": {
-        "chars": 32430,
-        "sha256": "57157f65684574255d36bcb8a477a280e58ccac108447312cde9fd2fa4979474"
+        "chars": 31474,
+        "sha256": "8c15a42ab66bda1a3a7ff0bc6f07781253ceac24a62dae44386cbe1a6070816b"
       }
     },
     "tools": [
@@ -279,34 +251,6 @@
         "parameters": {
           "properties": {},
           "title": "EndCallArgs",
-          "type": "object"
-        },
-        "type": "function"
-      },
-      {
-        "description": "One-way reporting hook for an internal live ops dashboard — call this silently\nwhenever you move into a new phase of the call (Listening, Resolution Lookup,\nOffering Resolution, Wrapping Up), per the DASHBOARD REPORTING RULE. Pass\n`category`, the matched complaint category, as soon as you have identified it\nand again on every later call. Purely for observability: it has no effect on\nthe conversation, nothing is read back from it, and the caller must never be\ntold about it.",
-        "name": "report_dashboard_state",
-        "parameters": {
-          "properties": {
-            "category": {
-              "default": "",
-              "title": "Category",
-              "type": "string"
-            },
-            "phase": {
-              "title": "Phase",
-              "type": "string"
-            },
-            "resolution": {
-              "default": "",
-              "title": "Resolution",
-              "type": "string"
-            }
-          },
-          "required": [
-            "phase"
-          ],
-          "title": "ReportDashboardStateArgs",
           "type": "object"
         },
         "type": "function"

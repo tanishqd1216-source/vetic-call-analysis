@@ -80,3 +80,84 @@ def test_only_a_request_made_after_words_tells_the_agent_to_wait():
     assert told_to_wait(StageReports().answer("Offering Resolution", already_spoke=True)) is True
     assert told_to_wait(StageReports().answer("Offering Resolution")) is False
     assert told_to_wait(NOTED) is False
+
+
+# ── Stages worked out in code (StageTracker) ─────────────────────────────────
+
+from call_stage import StageTracker  # noqa: E402
+
+CUT = "Pet got a cut or injury during grooming session"
+
+
+def test_an_outbound_call_moves_through_every_stage():
+    """The order of the live outbound call of 2026-12-05 (web-call-cff7349b)."""
+    stage = StageTracker()
+    assert stage.agent_said("Good morning, am I speaking with Kavita?") is False
+    assert stage.agent_said("How is Bruno doing today?") is False
+    assert stage.phase == "Introduction"
+    assert stage.agent_said("The reason I'm reaching out is your recent grooming visit. Could you share what happened?")
+    assert stage.phase == "Listening"
+    # The agent acknowledges before the category is known: it stays Listening.
+    assert stage.agent_said("I understand, that must have been upsetting.") is False
+    assert stage.category_found(CUT) is True
+    assert stage.phase == "Resolution Lookup"
+    assert stage.agent_said(
+        "I am so sorry. I would like to offer a free OPD with a senior vet. Is that okay for you?"
+    ) is True
+    assert stage.phase == "Offering Resolution"
+    assert stage.resolution == "I would like to offer a free OPD with a senior vet."
+    assert stage.booked() is True
+    assert stage.phase == "Wrapping Up"
+    assert stage.agent_said("Is there anything else I can help you with?") is False
+
+
+def test_an_inbound_call_listens_once_the_caller_is_identified():
+    stage = StageTracker()
+    # The concern comes first, but nothing moves until the lookup finds them.
+    assert stage.category_found(CUT) is True
+    assert stage.phase == "Introduction"
+    assert stage.agent_said("Can you please confirm your name and mobile number?") is False
+    assert stage.identified() is True and stage.phase == "Listening"
+    # The read-back of the account is not the acknowledgment, even with an appointment in it
+    # (the live inbound call of 2026-12-05 15:59).
+    assert stage.agent_said(
+        "I have your account here under Rahul Sharma with your pet, Bruno, and I see your last "
+        "appointment was a grooming session on 20 November. Is that correct?"
+    ) is False
+    assert stage.phase == "Listening"
+    assert stage.agent_said("I understand how upsetting that must have been.") is True
+    assert stage.phase == "Resolution Lookup"
+
+
+def test_an_acknowledgment_and_offer_in_one_line_go_straight_to_offering():
+    stage = StageTracker()
+    stage.identified()
+    stage.category_found("Rash or allergy after grooming")
+    assert stage.agent_said("That must be worrying. I can book a free clinic visit for Bruno.") is True
+    assert stage.phase == "Offering Resolution"
+
+
+def test_stages_never_go_back_and_a_category_is_kept():
+    stage = StageTracker()
+    stage.identified()
+    stage.agent_said("Is there anything else I can help you with?")
+    assert stage.phase == "Wrapping Up"
+    assert stage.identified() is False and stage.booked() is False
+    assert stage.agent_said("Could you share what happened?") is False
+    assert stage.phase == "Wrapping Up"
+    stage.category_found(CUT)
+    assert stage.category_found("Other") is False and stage.category == CUT
+
+
+def test_a_booking_before_the_customer_is_heard_does_not_wrap_up():
+    stage = StageTracker()
+    assert stage.booked() is False and stage.phase == "Introduction"
+
+
+def test_a_long_offer_is_cut_for_the_calling_page():
+    stage = StageTracker()
+    stage.identified()
+    stage.category_found(CUT)
+    stage.agent_said("I am raising an escalation ticket " + "about this " * 40 + ".")
+    assert stage.phase == "Offering Resolution"
+    assert len(stage.resolution) <= 200 and stage.resolution.endswith("…")

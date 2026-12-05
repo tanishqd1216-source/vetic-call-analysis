@@ -22,6 +22,8 @@ Standard library only: the test runners import it without the voice stack.
 """
 from __future__ import annotations
 
+import re
+
 # The stages that come after the category should have been reported.
 _PAST_LOOKUP = ("offering resolution", "wrapping up")
 
@@ -67,3 +69,123 @@ class StageReports:
             return NOTED
         self._asked = True
         return ASK_FOR_CATEGORY + (THEN_WAIT if already_spoke else "")
+
+
+# ── Stages worked out in code ────────────────────────────────────────────────
+#
+# Reporting stages through report_dashboard_state cost the caller time: on the
+# live calls of 2026-12-05 a turn with a stage report made two or three model
+# requests one after another before the agent spoke (median wait per call 1.1 s
+# before stage tracking, up to 3.6 s after). So an agent with ops_dashboard no
+# longer reports its stage. StageTracker works it out from what is said on the
+# call and from the tools, and the complaint category comes from a separate
+# request made beside the call (stage_category.py), never in the way of a reply.
+#
+# The stages only move forward:
+#   Introduction       until the customer is identified (inbound: the lookup
+#                      found them) or the agent invites the story (outbound).
+#   Listening          the customer tells what happened.
+#   Resolution Lookup  the category is known and the agent has spoken since
+#                      Listening began (its acknowledgment).
+#   Offering Resolution  the agent says what it will do (an offer, a booking,
+#                      an escalation, a refund ...).
+#   Wrapping Up        an appointment is booked, or the agent asks whether
+#                      there is anything else.
+
+PHASES = ("Introduction", "Listening", "Resolution Lookup", "Offering Resolution", "Wrapping Up")
+
+# Outbound Step 1C: the reason for the call and an invitation to tell it.
+_INVITES_STORY = (
+    "what happened", "share what", "tell me about", "tell me what", "reaching out",
+    "the reason i", "follow up on", "follow-up on", "your feedback", "your recent",
+    "your experience", "how was your", "still help",
+)
+# What the agent says when it offers a resolution (the RESOLUTION LOOKUP TABLE's actions).
+_OFFERS_RESOLUTION = (
+    "offer", "free opd", "free consultation", "video consultation", "video call",
+    "clinic visit", "book", "arrange", "escalat", "raising", "flagging",
+    "refund", "re-groom", "regroom", "reschedul", "do-not-disturb", "do not disturb",
+    "will follow up", "will review", "sos button",
+)
+_WRAPS_UP = (
+    "anything else", "is there something else", "any other concern", "any other question",
+    "is that all",
+)
+# The inbound agent reads the account back for the caller to confirm ("I have
+# your account under Rahul with Bruno, and your last appointment was ...").
+# That is not an acknowledgment or an offer.
+_READS_BACK_ACCOUNT = ("your account", "is that right", "is that correct", "on your account")
+_RESOLUTION_LIMIT = 200
+
+
+def _has(text: str, phrases: tuple[str, ...]) -> bool:
+    lowered = text.lower()
+    return any(p in lowered for p in phrases)
+
+
+def _offer_sentence(text: str) -> str:
+    """The sentence of an agent line that carries the offer, as the calling
+    page's one-line resolution."""
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text.strip()) if s.strip()]
+    chosen = next((s for s in sentences if _has(s, _OFFERS_RESOLUTION)), text.strip())
+    return chosen if len(chosen) <= _RESOLUTION_LIMIT else chosen[: _RESOLUTION_LIMIT - 1].rstrip() + "…"
+
+
+class StageTracker:
+    """One call's stage, worked out from the call itself. Each method returns
+    whether anything the calling page shows has changed."""
+
+    def __init__(self) -> None:
+        self.phase = PHASES[0]
+        self.category = ""
+        self.resolution = ""
+        self._agent_spoke_while_listening = False
+
+    def _at_least(self, phase: str) -> bool:
+        return PHASES.index(self.phase) >= PHASES.index(phase)
+
+    def _move_to(self, phase: str) -> bool:
+        if self._at_least(phase):
+            return False
+        self.phase = phase
+        return True
+
+    def identified(self) -> bool:
+        """The customer lookup found them (inbound)."""
+        return self._move_to("Listening")
+
+    def agent_said(self, text: str) -> bool:
+        text = (text or "").strip()
+        if not text:
+            return False
+        changed = False
+        if self.phase == "Introduction" and _has(text, _INVITES_STORY):
+            return self._move_to("Listening")
+        if self.phase == "Listening" and _has(text, _READS_BACK_ACCOUNT):
+            return False
+        if self.phase == "Listening":
+            if self.category:
+                changed = self._move_to("Resolution Lookup")
+            else:
+                self._agent_spoke_while_listening = True
+        if self.phase == "Resolution Lookup" and _has(text, _OFFERS_RESOLUTION):
+            self.resolution = _offer_sentence(text)
+            changed = self._move_to("Offering Resolution") or changed
+        if self._at_least("Listening") and _has(text, _WRAPS_UP):
+            changed = self._move_to("Wrapping Up") or changed
+        return changed
+
+    def category_found(self, category: str) -> bool:
+        category = (category or "").strip()
+        if not category or self.category:
+            return False
+        self.category = category
+        if self.phase == "Listening" and self._agent_spoke_while_listening:
+            self._move_to("Resolution Lookup")
+        return True
+
+    def booked(self) -> bool:
+        """An appointment was booked: the resolution is settled."""
+        if not self._at_least("Listening"):
+            return False
+        return self._move_to("Wrapping Up")
