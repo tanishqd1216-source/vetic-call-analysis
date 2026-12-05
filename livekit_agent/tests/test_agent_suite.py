@@ -189,6 +189,25 @@ def test_a_graded_case_has_the_shape_the_test_runner_reports(monkeypatch):
     assert {"case_id", "case_type", "transcript", "turn_count", "latency_ms"} <= set(result)
 
 
+def test_a_grader_with_its_own_provider_is_not_handed_the_agents_client(monkeypatch):
+    """With JUDGE_LLM_PROVIDER set, the conversation's client talks to the wrong
+    service for grading, so the grader has to make its own."""
+    handed = []
+
+    def judge(case, transcript, client=None):
+        handed.append(client)
+        return {"overall": "PASS", "violated_rules": [], "rule_results": []}
+
+    monkeypatch.setattr(rubric, "judge_transcript", judge)
+    agent_client = FakeModel([say("Hello."), say("Hello.")])
+
+    suites.run_case(scripted("Hi"), SALES, client=agent_client)
+    monkeypatch.setenv("JUDGE_LLM_PROVIDER", "groq")
+    suites.run_case(scripted("Hi"), SALES, client=agent_client)
+
+    assert handed == [agent_client, None]
+
+
 def test_every_tool_an_agent_uses_has_the_runtimes_recorded_description():
     schemas = suites.tool_schemas(SALES.tools)
     with open(suites.SNAPSHOT_PATH, encoding="utf-8") as f:
