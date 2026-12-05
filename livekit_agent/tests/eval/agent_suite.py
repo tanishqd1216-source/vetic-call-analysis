@@ -44,7 +44,7 @@ for _path in (str(AGENT_DIR), str(HERE)):
         sys.path.insert(0, _path)
 
 from booking import BookingDesk  # noqa: E402  (standard library only)
-from call_stage import StageReports  # noqa: E402  (standard library only)
+from call_stage import StageReports, needs_reply, told_to_wait  # noqa: E402  (standard library only)
 
 SNAPSHOT_PATH = AGENT_DIR / "tests" / "golden" / "agent_snapshot.json"
 KNOWLEDGE_DIR = AGENT_DIR / "knowledge"
@@ -296,6 +296,7 @@ def _agent_turn(client, definition, messages: list, tools: list, suite: Suite,
     notes: list[str] = []
     spoken: list[str] = []
     in_tokens = out_tokens = 0
+    waiting = False  # the last reply spoke and was only asked to re-send its stage report
     for _ in range(MAX_TOOL_HOPS):
         response = client.chat.completions.create(
             model=_model(definition.llm_model), messages=messages, tools=tools, tool_choice="auto",
@@ -317,6 +318,11 @@ def _agent_turn(client, definition, messages: list, tools: list, suite: Suite,
             "tool_calls": [_tool_call(c) for c in calls],
         })
         ended = False
+        # As on a call: a stage report made in a reply that already has words
+        # does not send the model round again (call_stage.needs_reply).
+        carry_on = False
+        spoke = bool((message.content or "").strip()) or waiting
+        waiting = False
         for call in calls:
             try:
                 args = json.loads(call.function.arguments or "{}")
@@ -362,15 +368,23 @@ def _agent_turn(client, definition, messages: list, tools: list, suite: Suite,
                     reported = json.loads(call.function.arguments or "{}")
                 except json.JSONDecodeError:
                     reported = {}
-                result = stage.answer(str(reported.get("phase", "")), str(reported.get("category", "")))
+                result = stage.answer(str(reported.get("phase", "")), str(reported.get("category", "")),
+                                      already_spoke=spoke)
                 notes.append(f"[tool: {name}({call.function.arguments})]"
                              + ("" if result == "noted" else " -> asked for the category"))
+                carry_on = carry_on or needs_reply(result, spoke)
+                waiting = waiting or told_to_wait(result)
+                messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
+                continue
             else:
                 result = "noted"
                 notes.append(f"[tool: {name}({call.function.arguments})]")
+            carry_on = True
             messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
         if ended:
             return " ".join(spoken), notes, True, in_tokens, out_tokens
+        if not carry_on:
+            return " ".join(spoken), notes, False, in_tokens, out_tokens
     return " ".join(spoken), notes, False, in_tokens, out_tokens
 
 

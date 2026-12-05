@@ -293,6 +293,174 @@ def test_a_call_that_skipped_the_lookup_report_is_asked_for_its_category(effects
     assert asyncio.run(report(phase="Wrapping Up")) == "noted"
 
 
+def chunk(content=None, tool_calls=()):
+    return types.SimpleNamespace(delta=types.SimpleNamespace(content=content, tool_calls=list(tool_calls)))
+
+
+def run_llm_node(agent, monkeypatch, chunks):
+    async def fake_default(self, chat_ctx, tools, model_settings):
+        for c in chunks:
+            yield c
+
+    monkeypatch.setattr(agent_runtime.Agent.default, "llm_node", fake_default)
+
+    async def collect():
+        return [c async for c in agent.llm_node(None, [], None)]
+
+    return asyncio.run(collect())
+
+
+def test_the_agent_knows_whether_the_reply_it_is_writing_has_words_yet(monkeypatch):
+    agent = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita", user_context=RECORD)
+    spoken = [chunk("Could you share "), chunk("what happened?"), chunk(tool_calls=["report_dashboard_state"])]
+    assert run_llm_node(agent, monkeypatch, spoken) == spoken  # the reply itself is passed on untouched
+    assert agent._spoke_this_reply is True
+
+    # A reply that is only a tool call, and one that is only white space.
+    run_llm_node(agent, monkeypatch, [chunk(tool_calls=["report_dashboard_state"]), chunk(" \n")])
+    assert agent._spoke_this_reply is False
+    run_llm_node(agent, monkeypatch, ["plain text"])
+    assert agent._spoke_this_reply is True
+
+
+def test_a_stage_report_after_the_agent_has_spoken_does_not_send_the_model_round_again(effects, tmp_path):
+    """The live outbound call of 2026-12-05 (web-call-cff7349b): the agent asked
+    "could you share what happened?", reported Listening, was sent round again
+    by the tool's answer and offered a resolution before the customer spoke."""
+    agent = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita", user_context=RECORD)
+    report = tool(agent, "report_dashboard_state")
+
+    agent._spoke_this_reply = True
+    result = asyncio.run(report(phase="Listening"))
+    assert isinstance(result, agent_runtime.ToolResult)
+    assert result.output == "noted" and result.reply_required is False
+    assert outbound_state(tmp_path)["phase"] == "Listening"  # still recorded and reported
+    assert effects[-1][2] == "phase_change"
+
+    # Reported before saying anything: the model has to carry on and speak.
+    agent._spoke_this_reply = False
+    assert asyncio.run(report(phase="Listening")) == "noted"
+
+    # A missing category is asked for whether or not the agent has spoken.
+    agent._spoke_this_reply = True
+    answer = asyncio.run(report(phase="Offering Resolution"))
+    assert isinstance(answer, str) and answer.startswith("noted, but the complaint category")
+    assert answer.endswith("say nothing more and wait for the customer.")
+
+
+def test_the_reply_that_re_sends_a_missing_category_counts_as_having_spoken(monkeypatch):
+    agent = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita", user_context=RECORD)
+
+    def history(*outputs):
+        items = [types.SimpleNamespace(type="message", role="user")]
+        items += [types.SimpleNamespace(type="function_call_output", output=o) for o in outputs]
+        return types.SimpleNamespace(items=items)
+
+    async def nothing(self, chat_ctx, tools, model_settings):
+        return
+        yield
+
+    monkeypatch.setattr(agent_runtime.Agent.default, "llm_node", nothing)
+
+    def spoke_after(chat_ctx):
+        async def run():
+            return [c async for c in agent.llm_node(chat_ctx, [], None)]
+
+        asyncio.run(run())
+        return agent._spoke_this_reply
+
+    asked_after_words = agent_runtime.StageReports().answer("Offering Resolution", already_spoke=True)
+    assert spoke_after(history(asked_after_words)) is True
+    assert spoke_after(history("BOOKED: clinic visit, 10 AM tomorrow.", asked_after_words)) is True
+    assert spoke_after(history("noted")) is False
+    assert spoke_after(history(agent_runtime.StageReports().answer("Offering Resolution"))) is False
+    assert spoke_after(history()) is False  # a reply to the customer, not to a tool
+
+
+from livekit.agents import llm as lk  # noqa: E402
+from livekit.agents.types import DEFAULT_API_CONNECT_OPTIONS  # noqa: E402
+
+
+class ScriptedModel(lk.LLM):
+    """A stand-in model for the framework's own reply loop: answers each request
+    from a queue of [("words", text) | (tool name, arguments), ...] replies."""
+
+    def __init__(self, replies):
+        super().__init__()
+        self.replies = [list(r) for r in replies]
+        self.requests = 0
+
+    def chat(self, *, chat_ctx, tools=None, conn_options=None, **kwargs):
+        self.requests += 1
+        reply = self.replies.pop(0) if self.replies else [("words", "A REPLY NOBODY ASKED FOR.")]
+
+        class Stream(lk.LLMStream):
+            async def _run(stream):
+                for n, (kind, value) in enumerate(reply):
+                    if kind == "words":
+                        delta = lk.ChoiceDelta(role="assistant", content=value)
+                    else:
+                        delta = lk.ChoiceDelta(role="assistant", tool_calls=[
+                            lk.FunctionToolCall(name=kind, arguments=json.dumps(value), call_id=f"call-{self.requests}-{n}")])
+                    stream._event_ch.send_nowait(lk.ChatChunk(id="scripted", delta=delta))
+                    await asyncio.sleep(0)
+
+        return Stream(self, chat_ctx=chat_ctx, tools=tools or [], conn_options=conn_options or DEFAULT_API_CONNECT_OPTIONS)
+
+
+def one_turn_on_the_real_reply_loop(monkeypatch, replies):
+    """One customer line through LiveKit's own AgentSession, in text. Returns
+    (what the agent said, how many times the model was asked, the agent)."""
+    model = ScriptedModel(replies)
+    monkeypatch.setattr(agent_runtime, "build_llm", lambda *a, **k: model)
+    agent = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita", user_context=RECORD)
+
+    async def run():
+        async with agent_runtime.AgentSession() as session:
+            await session.start(agent)
+            result = await asyncio.wait_for(session.run(user_input="Yes, we can talk."), 30)
+            return [e.item.text_content for e in result.events
+                    if getattr(e.item, "type", "") == "message" and e.item.role == "assistant"]
+
+    return asyncio.run(run()), model.requests, agent
+
+
+CUT = "Pet got a cut or injury during grooming session"
+
+
+def test_on_the_real_reply_loop_a_stage_report_after_words_ends_the_turn(effects, tmp_path, monkeypatch):
+    """The live outbound call of 2026-12-05 (web-call-cff7349b), on the
+    framework's own loop: the question, a Listening report, and nothing more.
+    Before, the model was asked again and went on to offer a resolution."""
+    said, requests, agent = one_turn_on_the_real_reply_loop(monkeypatch, [
+        [("words", "Could you please share what happened?"), ("report_dashboard_state", {"phase": "Listening"})],
+        [("report_dashboard_state", {"phase": "Resolution Lookup", "category": CUT}),
+         ("words", "I am sorry to hear that. I would like to offer a free consultation.")],
+    ])
+    assert said == ["Could you please share what happened?"]
+    assert requests == 1
+    assert outbound_state(tmp_path)["phase"] == "Listening"
+
+
+def test_on_the_real_reply_loop_a_report_made_before_any_words_is_followed_by_the_words(effects, tmp_path, monkeypatch):
+    said, requests, agent = one_turn_on_the_real_reply_loop(monkeypatch, [
+        [("report_dashboard_state", {"phase": "Offering Resolution", "category": CUT})],
+        [("words", "I would like to offer a free clinic consultation. Is that okay for you?")],
+    ])
+    assert said == ["I would like to offer a free clinic consultation. Is that okay for you?"]
+    assert requests == 2
+
+
+def test_on_the_real_reply_loop_a_missing_category_is_fetched_without_more_talk(effects, tmp_path, monkeypatch):
+    said, requests, agent = one_turn_on_the_real_reply_loop(monkeypatch, [
+        [("words", "I would like to offer a free consultation."), ("report_dashboard_state", {"phase": "Offering Resolution"})],
+        [("report_dashboard_state", {"phase": "Offering Resolution", "category": CUT})],
+    ])
+    assert said == ["I would like to offer a free consultation."]
+    assert requests == 2  # the offer, then the corrected report: no third round
+    assert outbound_state(tmp_path)["category"] == CUT
+
+
 def test_both_agents_are_told_to_keep_passing_the_category():
     for module in (agent_inbound, agent_outbound):
         prompt = module.build_instructions("", "")

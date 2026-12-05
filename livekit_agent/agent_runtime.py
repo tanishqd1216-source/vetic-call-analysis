@@ -34,7 +34,12 @@ from livekit.agents.voice import Agent, AgentSession
 import runtime_paths
 from agent_definition import AgentDefinition
 from booking import BookingDesk
-from call_stage import NOTED, StageReports
+from call_stage import NOTED, StageReports, needs_reply, told_to_wait
+
+try:  # livekit-agents 1.9; without it a stage report is answered the old way
+    from livekit.agents import ToolResult
+except ImportError:  # pragma: no cover
+    ToolResult = None
 from agent_shared import (
     LATENCY_HEADER,
     build_llm,
@@ -156,6 +161,27 @@ def parse_context_fields(user_context: str) -> dict:
             if key:
                 fields[key] = val.strip()
     return fields
+
+
+def _has_words(chunk) -> bool:
+    """Whether a piece of the model's streamed reply carries words to speak."""
+    if isinstance(chunk, str):
+        return bool(chunk.strip())
+    content = getattr(getattr(chunk, "delta", None), "content", None)
+    return bool(content and content.strip())
+
+
+def _told_to_wait(chat_ctx) -> bool:
+    """Whether the reply about to be written answers a stage report that asked
+    for the category after the agent had already spoken this turn (the tool
+    answers that end the conversation so far say so). Such a reply counts as
+    having spoken."""
+    for item in reversed(getattr(chat_ctx, "items", None) or []):
+        if getattr(item, "type", "") != "function_call_output":
+            return False
+        if told_to_wait(str(getattr(item, "output", ""))):
+            return True
+    return False
 
 
 def write_dashboard_state(state: dict, log: logging.Logger, direction: str = "inbound") -> None:
@@ -285,6 +311,7 @@ class ConfiguredAgent(Agent):
         self._user_context = ""
         self._lookup_attempts = 0
         self.stage_reports = StageReports()  # what report_dashboard_state answers (see call_stage.py)
+        self._spoke_this_reply = False  # whether the reply being written has words in it yet (see llm_node)
         # This call's bookings (see booking.py). Used by book_appointment, and by
         # end_call so a call does not end with a booking half done.
         self.booking = BookingDesk()
@@ -317,6 +344,16 @@ class ConfiguredAgent(Agent):
 
     async def on_enter(self) -> None:
         pass  # The greeting is triggered manually in run_call
+
+    async def llm_node(self, chat_ctx, tools, model_settings):
+        """The model's reply, unchanged. It only notes whether the reply has
+        words in it yet, which report_dashboard_state needs to know: a report
+        made after the agent has spoken must not send the model round again."""
+        self._spoke_this_reply = _told_to_wait(chat_ctx)
+        async for chunk in Agent.default.llm_node(self, chat_ctx, tools, model_settings):
+            if not self._spoke_this_reply and _has_words(chunk):
+                self._spoke_this_reply = True
+            yield chunk
 
     async def on_user_turn_completed(self, turn_ctx, new_message) -> None:
         # The booking desk hears the call. First what the agent has said since
@@ -460,7 +497,7 @@ class ConfiguredAgent(Agent):
         log = self._log
 
         @function_tool
-        async def report_dashboard_state(phase: str, category: str = "", resolution: str = "") -> str:
+        async def report_dashboard_state(phase: str, category: str = "", resolution: str = ""):
             """One-way reporting hook for an internal live ops dashboard — call this silently
             whenever you move into a new phase of the call (Listening, Resolution Lookup,
             Offering Resolution, Wrapping Up), per the DASHBOARD REPORTING RULE. Pass
@@ -477,9 +514,14 @@ class ConfiguredAgent(Agent):
                 self._dashboard_state["resolution"] = resolution
             self._write_dashboard_state()
             fire_event(get_job_context().room.name, self.definition.direction, "phase_change", self._dashboard_state)
-            answer = self.stage_reports.answer(phase, category)
+            spoke = self._spoke_this_reply
+            answer = self.stage_reports.answer(phase, category, already_spoke=spoke)
             if answer != NOTED:
                 log.info("report_dashboard_state: no category reported yet, asking for it")
+            if ToolResult is not None and not needs_reply(answer, spoke):
+                # The agent has said its piece this turn. Sending the model round
+                # again would have it talk on over the customer's turn to speak.
+                return ToolResult(answer, reply_required=False)
             return answer
 
         return report_dashboard_state
