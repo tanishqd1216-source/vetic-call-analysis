@@ -40,5 +40,6 @@ local_pg_data/
 # Runtime state and local tooling
 **/tunnel_url.txt
 livekit_agent/dashboard_state.json
+livekit_agent/dashboard_state_outbound.json
 .claude/settings.local.json
 .pytest_cache/

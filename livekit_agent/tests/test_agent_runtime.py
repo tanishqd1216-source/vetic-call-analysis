@@ -10,6 +10,7 @@ of side effects when a call ends, and the identity lookup.
 """
 
 import asyncio
+import dataclasses
 import json
 import os
 import sys
@@ -35,6 +36,10 @@ from agent_definition import AgentDefinition  # noqa: E402
 
 OUTBOUND = agent_outbound.DEFINITION
 INBOUND = agent_inbound.DEFINITION
+# An agent that does not track its call's stage, as the department agents do not.
+PLAIN = dataclasses.replace(
+    OUTBOUND, ops_dashboard=False, tools=("book_appointment", "end_call", "search_knowledge_base"),
+)
 ROOM = "web-call-test"
 
 
@@ -43,6 +48,7 @@ def isolated(monkeypatch, tmp_path):
     for name in ("MERIDIAN_API_KEY", "MERIDIAN_API_URL", "AGENT_DEFINITIONS", "AGENT_KEY"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("DASHBOARD_STATE_PATH", str(tmp_path / "dashboard_state.json"))
+    monkeypatch.setenv("OUTBOUND_DASHBOARD_STATE_PATH", str(tmp_path / "dashboard_state_outbound.json"))
     monkeypatch.setenv("AGENT_ENV_FILE", str(tmp_path / ".env"))
     # The knowledge base is not under test, and opening it rewrites its file.
     monkeypatch.setattr(agent_runtime, "open_knowledge_collection", lambda name, log: (None, None))
@@ -168,8 +174,8 @@ def end_call(agent, log):
     asyncio.run(tool(agent, "end_call")(ctx))
 
 
-def test_outbound_reports_the_end_after_hanging_up(effects):
-    agent = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita")
+def test_without_stage_tracking_the_end_is_reported_after_hanging_up(effects):
+    agent = agent_runtime.ConfiguredAgent(PLAIN, "prompt", "hello", "Kavita")
     end_call(agent, effects)
     assert effects == [
         ("say", "Thank you, Kavita. Take care, and we'll be in touch shortly. Goodbye."),
@@ -180,8 +186,8 @@ def test_outbound_reports_the_end_after_hanging_up(effects):
     assert agent.call_ended_reported is True
 
 
-def test_outbound_silence_ending_uses_the_callback_goodbye(effects):
-    agent = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "")
+def test_without_stage_tracking_a_silence_ending_uses_the_callback_goodbye(effects):
+    agent = agent_runtime.ConfiguredAgent(PLAIN, "prompt", "hello", "")
     agent.silence_end = True
     end_call(agent, effects)
     assert effects[0] == (
@@ -190,12 +196,12 @@ def test_outbound_silence_ending_uses_the_callback_goodbye(effects):
     assert effects[-1] == ("event", "outbound", "call_ended", {"owner": "", "reason": "silence_timeout"})
 
 
-def test_outbound_does_not_report_the_end_if_the_room_could_not_be_closed(effects, monkeypatch):
+def test_without_stage_tracking_the_end_is_not_reported_if_the_room_could_not_be_closed(effects, monkeypatch):
     async def failing_delete(room_name):
         raise RuntimeError("livekit unavailable")
 
     monkeypatch.setattr(agent_runtime, "delete_livekit_room", failing_delete)
-    agent = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita")
+    agent = agent_runtime.ConfiguredAgent(PLAIN, "prompt", "hello", "Kavita")
     end_call(agent, effects)
     assert [e[0] for e in effects] == ["say", "playout_done"]
     # Left for the shutdown fallback, which reports "caller_disconnected".
@@ -216,7 +222,60 @@ def test_inbound_reports_the_end_with_dashboard_state_before_the_goodbye(effects
     assert written["phase"] == "Ended" and written["active"] is False
 
 
-def test_inbound_starts_with_a_fresh_dashboard_state_and_outbound_has_none(tmp_path):
+def outbound_state(tmp_path):
+    return json.loads((tmp_path / "dashboard_state_outbound.json").read_text(encoding="utf-8"))
+
+
+def test_outbound_reports_the_end_with_its_stage_before_the_goodbye(effects, tmp_path):
+    agent = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita", user_context=RECORD)
+    end_call(agent, effects)
+    assert [e[0] for e in effects] == ["event", "say", "playout_done", "delete_room"]
+    _, direction, event_type, payload = effects[0]
+    assert (direction, event_type) == ("outbound", "call_ended")
+    assert payload["phase"] == "Ended" and payload["active"] is False and payload["reason"] == "normal"
+    assert effects[1] == ("say", "Thank you, Kavita. Take care, and we'll be in touch shortly. Goodbye.")
+    assert agent.call_ended_reported is True
+    assert outbound_state(tmp_path)["phase"] == "Ended"
+
+
+def test_outbound_silence_ending_says_so_in_what_it_reports(effects):
+    agent = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "")
+    agent.silence_end = True
+    end_call(agent, effects)
+    assert effects[0][3]["reason"] == "silence_timeout"
+    assert effects[1] == (
+        "say", "I'm sorry, I did not hear anything from you. I will call you back after some time. Thank you, Goodbye.",
+    )
+
+
+def test_outbound_starts_with_the_customer_already_on_the_calling_page(tmp_path):
+    """Its own state file, so the inbound page never shows an outbound call."""
+    agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita", user_context=RECORD)
+    written = outbound_state(tmp_path)
+    assert written["phase"] == "Introduction" and written["active"] is True and written["identified"] is True
+    assert (written["owner"], written["pet"], written["service"], written["city"]) == (
+        "Mrs. Kavita Sharma", "Bruno", "Grooming", "Bengaluru",
+    )
+    assert not (tmp_path / "dashboard_state.json").exists()
+
+
+def test_outbound_reports_its_stage(effects, tmp_path):
+    agent = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita", user_context=RECORD)
+    result = asyncio.run(tool(agent, "report_dashboard_state")(
+        phase="Offering Resolution", category="Pet got a cut or injury during grooming session",
+        resolution="A free clinic visit with a senior vet.",
+    ))
+    assert result == "noted"
+    _, direction, event_type, payload = effects[-1]
+    assert (direction, event_type) == ("outbound", "phase_change")
+    assert payload["phase"] == "Offering Resolution" and payload["owner"] == "Mrs. Kavita Sharma"
+    written = outbound_state(tmp_path)
+    assert written["phase"] == "Offering Resolution"
+    assert written["resolution"] == "A free clinic visit with a senior vet."
+    assert not (tmp_path / "dashboard_state.json").exists()
+
+
+def test_inbound_starts_with_a_fresh_dashboard_state_and_an_agent_without_stage_tracking_has_none(tmp_path):
     inbound = agent_runtime.ConfiguredAgent(INBOUND, "prompt", "hello")
     written = json.loads((tmp_path / "dashboard_state.json").read_text(encoding="utf-8"))
     assert written["phase"] == "Introduction" and written["active"] is True
@@ -227,10 +286,11 @@ def test_inbound_starts_with_a_fresh_dashboard_state_and_outbound_has_none(tmp_p
     assert inbound.owner_name == ""
 
     (tmp_path / "dashboard_state.json").unlink()
-    outbound = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita")
-    assert outbound._dashboard_state is None
+    plain = agent_runtime.ConfiguredAgent(PLAIN, "prompt", "hello", "Kavita")
+    assert plain._dashboard_state is None
     assert not (tmp_path / "dashboard_state.json").exists()
-    assert outbound.owner_name == "Kavita"
+    assert not (tmp_path / "dashboard_state_outbound.json").exists()
+    assert plain.owner_name == "Kavita"
 
 
 def test_report_dashboard_state_records_the_phase(effects, tmp_path):
@@ -260,7 +320,41 @@ def test_only_agents_that_switch_the_booking_tool_on_have_it():
     inbound = agent_runtime.ConfiguredAgent(INBOUND, "prompt", "hello")
     outbound = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita")
     assert "book_appointment" in [t.info.name for t in inbound.tools]
-    assert "book_appointment" not in [t.info.name for t in outbound.tools]
+    assert "book_appointment" in [t.info.name for t in outbound.tools]
+
+    without = dataclasses.replace(PLAIN, tools=("end_call", "search_knowledge_base"))
+    agent = agent_runtime.ConfiguredAgent(without, "prompt", "hello", "Kavita")
+    assert "book_appointment" not in [t.info.name for t in agent.tools]
+
+
+def test_both_agents_are_told_to_book_through_the_tool():
+    for module in (agent_inbound, agent_outbound):
+        prompt = module.build_instructions("", "")
+        assert "The ONLY way to book one is the `book_appointment` tool" in prompt
+        assert "STEP 4 — CONFIRM (after `book_appointment` has answered BOOKED)" in prompt
+
+
+def test_an_outbound_call_books_only_a_time_the_customer_agreed_to(effects):
+    """The live outbound call of 2026-12-05, with the tool: "tomorrow morning"
+    is not booked, 10 AM is booked once the customer has said yes to it, and
+    the call cannot end before they have heard the confirmation."""
+    agent = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita")
+    ctx = types.SimpleNamespace(session=FakeSession(effects))
+    caller_speaks(agent)
+    answer = book(agent, appointment_type="grooming", day="tomorrow", time="morning")
+    assert answer.startswith("NOT BOOKED:") and "Would 10 AM tomorrow work for you?" in answer
+    assert asyncio.run(tool(agent, "end_call")(ctx)).startswith("NOT ENDED:")
+
+    caller_speaks(agent)  # "Yes, that works."
+    answer = book(agent, appointment_type="grooming", day="tomorrow", time="10 AM")
+    assert answer.startswith("BOOKED: grooming, 10 AM tomorrow.")
+    assert asyncio.run(tool(agent, "end_call")(ctx)).startswith("NOT ENDED:")  # not yet told
+    assert effects == []
+
+    caller_speaks(agent)  # heard the confirmation, "that's all"
+    assert asyncio.run(tool(agent, "end_call")(ctx)) is None
+    assert [e[0] for e in effects] == ["event", "say", "playout_done", "delete_room"]
+    assert effects[0][1:3] == ("outbound", "call_ended") and effects[0][3]["reason"] == "normal"
 
 
 def test_a_specific_time_is_booked():
@@ -629,7 +723,10 @@ def test_an_outbound_call_is_set_up_from_its_definition(monkeypatch, customer_db
     assert session.kwargs == {"turn_handling": agent_runtime.turn_handling_spec(OUTBOUND)}
     assert set(session.handlers) == EXPECTED_HANDLERS
     assert agent.instructions == agent_outbound.build_instructions(RECORD, "Kavita")
-    assert [t.info.name for t in agent.tools] == ["end_call", "search_knowledge_base"]
+    assert [t.info.name for t in agent.tools] == [
+        "book_appointment", "end_call", "report_dashboard_state", "search_knowledge_base",
+    ]
+    assert agent._dashboard_state["identified"] is True and agent._dashboard_state["pet"] == "Bruno"
     assert session.started_with["room"].name == ROOM
     assert session.said == ["Good morning, am I speaking with Kavita? This is Aarya calling from Vetic."]
 
@@ -637,7 +734,14 @@ def test_an_outbound_call_is_set_up_from_its_definition(monkeypatch, customer_db
     assert len(shutdown) == 1
     asyncio.run(shutdown[0]())
     asyncio.run(shutdown[0]())
-    assert events[1:] == [(ROOM, "outbound", "call_ended", {"owner": "Kavita", "reason": "caller_disconnected"})]
+    assert len(events) == 2
+    _, direction, event_type, payload = events[1]
+    assert (direction, event_type) == ("outbound", "call_ended")
+    assert payload["reason"] == "caller_disconnected" and payload["phase"] == "Ended"
+    assert payload["owner"] == "Mrs. Kavita Sharma"
+    # The calling page is told too, or it would show the call as still going.
+    written = json.loads(open(os.environ["OUTBOUND_DASHBOARD_STATE_PATH"], encoding="utf-8").read())
+    assert written["active"] is False and written["phase"] == "Ended"
 
 
 def test_an_inbound_call_is_set_up_from_its_definition(monkeypatch, customer_db):
@@ -662,7 +766,10 @@ def test_an_inbound_call_is_set_up_from_its_definition(monkeypatch, customer_db)
     _, direction, event_type, payload = events[1]
     assert (direction, event_type) == ("inbound", "call_ended")
     assert payload["active"] is False and payload["phase"] == "Ended"
+    assert payload["reason"] == "caller_disconnected"
     assert len(events) == 2
+    written = json.loads(open(os.environ["DASHBOARD_STATE_PATH"], encoding="utf-8").read())
+    assert written["active"] is False and written["phase"] == "Ended"
 
 
 def test_mcp_connections_are_passed_to_the_session_only_when_there_are_some(monkeypatch, customer_db):

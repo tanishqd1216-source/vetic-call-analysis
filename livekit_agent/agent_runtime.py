@@ -11,8 +11,8 @@ Two behaviours differ between today's agents and are switched by the definition:
                     and is in the prompt from the start.
                     "lookup": the caller is unknown; the lookup tools fetch the
                     record mid-call and re-issue the prompt.
-  ops_dashboard     Track the call's phase in a state file for the live inbound
-                    dashboard, and report the end of the call with that state
+  ops_dashboard     Track the call's phase in a state file for the calling page's
+                    Call Progress panel, and report the end of the call with that state
                     BEFORE the goodbye is spoken (without it, the end is
                     reported after the room is closed, with a short payload).
 
@@ -157,9 +157,9 @@ def parse_context_fields(user_context: str) -> dict:
     return fields
 
 
-def write_dashboard_state(state: dict, log: logging.Logger) -> None:
+def write_dashboard_state(state: dict, log: logging.Logger, direction: str = "inbound") -> None:
     try:
-        path = runtime_paths.dashboard_state()
+        path = runtime_paths.dashboard_state(direction)
         tmp_path = path + ".tmp"
         with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(state, f)
@@ -253,7 +253,8 @@ class ConfiguredAgent(Agent):
     call_ended_reported: bool = False  # Guards the shutdown-callback fallback in run_call from
     # double-firing call_ended when end_call/silence_watcher already reported it themselves.
 
-    def __init__(self, definition: AgentDefinition, instructions: str, greeting: str, owner_name: str = "") -> None:
+    def __init__(self, definition: AgentDefinition, instructions: str, greeting: str, owner_name: str = "",
+                 user_context: str = "") -> None:
         self.definition = definition
         self._log = logger_for(definition)
         super().__init__(
@@ -301,7 +302,11 @@ class ConfiguredAgent(Agent):
                 "owner": "", "pet": "", "service": "", "date": "", "clinic": "", "city": "",
                 "updated_at": datetime.datetime.now().isoformat(),
             }
-            write_dashboard_state(self._dashboard_state, self._log)
+            if user_context and definition.customer_context == "preloaded":
+                # The customer is known before the call starts, so their record
+                # is on the calling page from the first moment.
+                self._dashboard_state.update({"identified": True, **parse_context_fields(user_context)})
+            self._write_dashboard_state()
 
         # Initialize knowledge base for dynamic tool search
         self._chroma_client, self._db_collection = open_knowledge_collection(
@@ -330,19 +335,24 @@ class ConfiguredAgent(Agent):
     def goodbye_text(self) -> str:
         return self.definition.goodbye_for(self._owner_name, silence=self.silence_end)
 
-    def mark_dashboard_ended(self, *, write: bool) -> None:
+    def _write_dashboard_state(self) -> None:
+        write_dashboard_state(self._dashboard_state, self._log, self.definition.direction)
+
+    def mark_dashboard_ended(self, *, reason: str | None = None) -> None:
+        """`reason` is why the call ended, as the dashboard's call record shows
+        it: "normal", "silence_timeout", or "caller_disconnected"."""
         self._dashboard_state.update({
             "active": False,
             "phase": "Ended",
+            "reason": reason or ("silence_timeout" if self.silence_end else "normal"),
             "updated_at": datetime.datetime.now().isoformat(),
         })
-        if write:
-            write_dashboard_state(self._dashboard_state, self._log)
+        self._write_dashboard_state()
 
     def report_call_ended_early(self, room_name: str) -> None:
         """ops_dashboard agents report the end of the call, with the dashboard
         state, before the goodbye is spoken."""
-        self.mark_dashboard_ended(write=True)
+        self.mark_dashboard_ended()
         self.call_ended_reported = True
         fire_event(room_name, self.definition.direction, "call_ended", self._dashboard_state)
 
@@ -376,7 +386,7 @@ class ConfiguredAgent(Agent):
                 "updated_at": datetime.datetime.now().isoformat(),
                 **parse_context_fields(user_context),
             })
-            write_dashboard_state(self._dashboard_state, self._log)
+            self._write_dashboard_state()
         return (
             "MATCH FOUND. Read the following details back to the caller in one short, "
             "plain sentence and ask them to confirm it's correct before proceeding:\n"
@@ -461,7 +471,7 @@ class ConfiguredAgent(Agent):
                 self._dashboard_state["category"] = category
             if resolution:
                 self._dashboard_state["resolution"] = resolution
-            write_dashboard_state(self._dashboard_state, log)
+            self._write_dashboard_state()
             fire_event(get_job_context().room.name, self.definition.direction, "phase_change", self._dashboard_state)
             return "noted"
 
@@ -560,7 +570,7 @@ async def run_call(ctx: JobContext, resolved, mcp_servers_task: "asyncio.Future 
         })
         instructions = definition.build_instructions(user_context, name)
     else:
-        name = ""
+        name = user_context = ""
         log.info("--- STARTING INBOUND CALL (caller identity unknown until mobile number is provided) ---")
         fire_event(ctx.room.name, direction, "call_started", {
             "agentDefinition": definition_info(resolved),
@@ -577,7 +587,7 @@ async def run_call(ctx: JobContext, resolved, mcp_servers_task: "asyncio.Future 
         turn_handling=build_turn_handling(definition),
         **({"mcp_servers": mcp_servers} if mcp_servers else {}),
     )
-    agent = ConfiguredAgent(definition, instructions, greeting, name)
+    agent = ConfiguredAgent(definition, instructions, greeting, name, user_context=user_context)
     # call_id = this room's name, so every logged row can be traced back to this
     # specific call and its turns read in order via the Turn column.
     session.on("metrics_collected", make_metrics_handler(
@@ -595,7 +605,9 @@ async def run_call(ctx: JobContext, resolved, mcp_servers_task: "asyncio.Future 
             return
         agent.call_ended_reported = True
         if definition.ops_dashboard:
-            agent.mark_dashboard_ended(write=False)
+            # Written to the state file too, so the calling page stops showing
+            # the call as in progress when the caller is the one who hangs up.
+            agent.mark_dashboard_ended(reason="caller_disconnected")
             fire_event(ctx.room.name, direction, "call_ended", agent._dashboard_state)
         else:
             fire_event(ctx.room.name, direction, "call_ended", {

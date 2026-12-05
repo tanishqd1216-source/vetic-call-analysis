@@ -37,10 +37,11 @@ COPY --chown=agent:agent . .
 RUN python agent_inbound.py download-files
 
 # Shared between the three containers through a volume mounted at /data: the
-# settings file the console edits and the agents re-read, the inbound agent's
-# live state, the latency logs and call recordings.
+# settings file the console edits and the agents re-read, each agent's live
+# call state, the latency logs and call recordings.
 ENV AGENT_ENV_FILE=/data/agent.env \
     DASHBOARD_STATE_PATH=/data/dashboard_state.json \
+    OUTBOUND_DASHBOARD_STATE_PATH=/data/dashboard_state_outbound.json \
     LATENCY_CSV_PATH=/data/logs/latency_logs_outbound.csv \
     INBOUND_LATENCY_CSV_PATH=/data/logs/latency_logs_inbound.csv \
     RECORDINGS_DIR=/data/recordings \

@@ -52,9 +52,13 @@ def inbound_latency_csv() -> str:
     )
 
 
-def dashboard_state() -> str:
-    """Written by agent_inbound.py, read by webcall_server.py. When those run in
-    separate containers this must point at a volume both mount."""
+def dashboard_state(direction: str = "inbound") -> str:
+    """Where an agent that tracks its call's stage writes it, read back by
+    webcall_server.py for the calling page. Inbound and outbound calls have a
+    file each, so one page never shows the other's call. When the agent and the
+    console run in separate containers this must point at a volume both mount."""
+    if direction == "outbound":
+        return resolve("OUTBOUND_DASHBOARD_STATE_PATH", None, "dashboard_state_outbound.json")
     return resolve("DASHBOARD_STATE_PATH", None, "dashboard_state.json")
 
 
