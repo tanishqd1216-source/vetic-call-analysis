@@ -44,6 +44,7 @@ for _path in (str(AGENT_DIR), str(HERE)):
         sys.path.insert(0, _path)
 
 from booking import BookingDesk  # noqa: E402  (standard library only)
+from call_stage import StageReports  # noqa: E402  (standard library only)
 
 SNAPSHOT_PATH = AGENT_DIR / "tests" / "golden" / "agent_snapshot.json"
 KNOWLEDGE_DIR = AGENT_DIR / "knowledge"
@@ -283,12 +284,15 @@ def _options(name: str) -> dict:
 # ── One conversation ───────────────────────────────────────────────────────────
 
 def _agent_turn(client, definition, messages: list, tools: list, suite: Suite,
-                desk: BookingDesk | None = None) -> tuple[str, list[str], bool, int, int]:
+                desk: BookingDesk | None = None,
+                stage: StageReports | None = None) -> tuple[str, list[str], bool, int, int]:
     """One turn of the agent: the model's reply, with any tool calls it makes
     carried out first. Returns (spoken text, transcript notes, call ended,
     input tokens, output tokens). `desk` is the call's booking state, the same
-    object the live runtime keeps (booking.py)."""
+    object the live runtime keeps (booking.py); `stage` is the same for its
+    stage reports (call_stage.py)."""
     desk = desk or BookingDesk()
+    stage = stage or StageReports()
     notes: list[str] = []
     spoken: list[str] = []
     in_tokens = out_tokens = 0
@@ -353,6 +357,14 @@ def _agent_turn(client, definition, messages: list, tools: list, suite: Suite,
                 else:
                     result = "The goodbye was spoken and the call was disconnected."
                     ended = True
+            elif name == "report_dashboard_state":
+                try:
+                    reported = json.loads(call.function.arguments or "{}")
+                except json.JSONDecodeError:
+                    reported = {}
+                result = stage.answer(str(reported.get("phase", "")), str(reported.get("category", "")))
+                notes.append(f"[tool: {name}({call.function.arguments})]"
+                             + ("" if result == "noted" else " -> asked for the category"))
             else:
                 result = "noted"
                 notes.append(f"[tool: {name}({call.function.arguments})]")
@@ -390,6 +402,7 @@ def simulate_case(case: dict, definition, suite: Suite, client=None) -> dict:
     in_total = out_total = turns = 0
     ended = False
     desk = BookingDesk()
+    stage = StageReports()
     desk.agent_spoke(greeting)
 
     def agent_replies(caller_text: str) -> str:
@@ -397,7 +410,8 @@ def simulate_case(case: dict, definition, suite: Suite, client=None) -> dict:
         lines.append(f"USER: {caller_text}")
         messages.append({"role": "user", "content": caller_text})
         desk.caller_spoke(caller_text)
-        spoken, notes, ended, in_tokens, out_tokens = _agent_turn(client, definition, messages, tools, suite, desk)
+        spoken, notes, ended, in_tokens, out_tokens = _agent_turn(
+            client, definition, messages, tools, suite, desk, stage)
         desk.agent_spoke(spoken)
         in_total, out_total, turns = in_total + in_tokens, out_total + out_tokens, turns + 1
         lines.extend(f"  {note}" for note in notes)
