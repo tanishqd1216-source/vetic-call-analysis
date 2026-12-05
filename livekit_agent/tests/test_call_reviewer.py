@@ -119,6 +119,43 @@ def test_the_cheap_model_summarises_and_the_strong_model_grades():
     assert all(r["response_format"] == {"type": "json_object"} for r in model.requests)
 
 
+def test_grading_can_run_on_a_different_provider_from_the_summary(monkeypatch):
+    """JUDGE_LLM_PROVIDER: the model that held the call does not grade it."""
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("JUDGE_LLM_PROVIDER", "groq")
+    fake = FakeDashboard(queue=[CALL])
+    everyday, grader = FakeModel([SUMMARY]), FakeModel([GRADES])
+
+    reviewer.serve(dashboard_for(fake), everyday, once=True, rules=RULES, grader=grader)
+
+    [(_, body, _)] = fake.reports
+    assert body["status"] == "done"
+    assert body["model"] == "gemini-3.5-flash-lite (summary), openai/gpt-oss-120b (rules)"
+    assert [r["model"] for r in everyday.requests] == ["gemini-3.5-flash-lite"]
+    [rules_request] = grader.requests
+    assert rules_request["model"] == "openai/gpt-oss-120b"
+    assert "RULE NO_ETA" in rules_request["messages"][1]["content"]
+    assert [r["result"] for r in body["ruleResults"]] == ["PASS", "N/A", "FAIL"]
+
+
+@pytest.mark.parametrize("answer", [RuntimeError("Request too large: limit 8000"), "the grader rambled"])
+def test_a_call_the_grading_provider_cannot_take_is_graded_on_the_main_one(monkeypatch, answer):
+    """Otherwise a call too long for the grading provider's plan would fail its
+    review every time it was handed out."""
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("JUDGE_LLM_PROVIDER", "groq")
+    fake = FakeDashboard(queue=[CALL])
+    everyday, grader = FakeModel([SUMMARY, GRADES]), FakeModel([answer])
+
+    reviewer.serve(dashboard_for(fake), everyday, once=True, rules=RULES, grader=grader)
+
+    [(_, body, _)] = fake.reports
+    assert body["status"] == "done"
+    assert body["model"] == "gemini-3.5-flash-lite (summary), gemini-3.5-flash-lite (rules; groq failed)"
+    assert [r["model"] for r in everyday.requests] == ["gemini-3.5-flash-lite", "gemini-3.5-flash-lite"]
+    assert [r["result"] for r in body["ruleResults"]] == ["PASS", "N/A", "FAIL"]
+
+
 def reviewed(call, summary):
     """The review reported for `call` when the summary model answers `summary`,
     and what that model was asked."""

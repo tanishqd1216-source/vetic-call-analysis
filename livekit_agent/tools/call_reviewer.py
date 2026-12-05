@@ -20,6 +20,17 @@ to three business days", gpt-4o-mini and gpt-5-mini both missed the violation
 3 times out of 3, while gpt-5 caught it every time and did not flag the allowed
 wording "as soon as possible".
 
+The model names are OpenAI's. With another provider (LLM_PROVIDER, see
+llm_provider.py) they are swapped for that provider's everyday and strong
+models, and the review records the ones that were really used.
+
+Step 2 can run on a different provider from the rest: JUDGE_LLM_PROVIDER. It
+is there so that the model that held the call does not also grade it. If that
+provider cannot grade a call (the request is too large for its plan, it is
+rate limited past the retries, its answer is unusable), the call is graded on
+LLM_PROVIDER instead and the review says so, rather than the review failing
+again and again.
+
 None of this runs during a call. Reviews happen after the call has ended, so
 they add nothing to what the caller waits for.
 
@@ -295,12 +306,14 @@ def parse_rule_results(raw: str, rules: dict[str, str]) -> list[dict[str, str]]:
     ]
 
 
-def _ask(client, model: str, system: str, user: str) -> str:
+def _ask(client, model: str, system: str, user: str, provider_name: str | None = None) -> str:
+    """One question to `client`. `provider_name` is the provider that client
+    talks to, when it is not the one LLM_PROVIDER names."""
     import llm_provider
 
     # With LLM_PROVIDER=groq the OpenAI model names above are swapped for Groq's.
     options: dict[str, Any] = dict(llm_provider.request_options(model))
-    model = llm_provider.resolve_model(model)
+    model = llm_provider.resolve_model(model, provider_name)
     if llm_provider.accepts_temperature(model):
         options["temperature"] = 0  # OpenAI's reasoning models only accept the default
     response = client.chat.completions.create(
@@ -331,7 +344,31 @@ def silent_caller_review(call: dict, rules: dict[str, str]) -> dict[str, Any]:
     }
 
 
-def review_call(call: dict, rules: dict[str, str], client) -> dict[str, Any]:
+def grade_rules(call: dict, rules: dict[str, str], client, grader=None) -> tuple[list[dict[str, str]], str]:
+    """The call graded against the rules, and a label for the model that graded it. `grader`
+    is a client for JUDGE_LLM_PROVIDER when grading has a provider of its own."""
+    import llm_provider
+
+    prompt = build_rules_prompt(call, rules)
+    fell_back = ""
+    if grader is not None:
+        name = llm_provider.judge_provider()
+        try:
+            results = parse_rule_results(_ask(grader, RULES_MODEL, RULES_SYSTEM_PROMPT, prompt, name), rules)
+            return results, f"{llm_provider.resolve_model(RULES_MODEL, name)} (rules)"
+        except Exception as e:
+            logger.warning(
+                "%s could not grade %s (%s); grading on %s instead",
+                name, call.get("callId", "this call"), str(e)[:200] or type(e).__name__, llm_provider.provider(),
+            )
+            fell_back = f"; {name} failed"
+    results = parse_rule_results(_ask(client, RULES_MODEL, RULES_SYSTEM_PROMPT, prompt), rules)
+    return results, f"{llm_provider.resolve_model(RULES_MODEL)} (rules{fell_back})"
+
+
+def review_call(call: dict, rules: dict[str, str], client, grader=None) -> dict[str, Any]:
+    import llm_provider
+
     if not any(line.get("role") == "caller" and str(line.get("text") or "").strip()
                for line in call.get("transcript") or []):
         return silent_caller_review(call, rules)
@@ -340,10 +377,10 @@ def review_call(call: dict, rules: dict[str, str], client) -> dict[str, Any]:
         _ask(client, SUMMARY_MODEL, summary_system_prompt(with_category), build_summary_prompt(call)),
         with_category,
     )
-    rule_results = parse_rule_results(
-        _ask(client, RULES_MODEL, RULES_SYSTEM_PROMPT, build_rules_prompt(call, rules)), rules
-    )
-    return {**summary, "ruleResults": rule_results, "model": f"{SUMMARY_MODEL} (summary), {RULES_MODEL} (rules)"}
+    rule_results, graded_by = grade_rules(call, rules, client, grader)
+    # The models that were really asked, not the OpenAI names they stand in for.
+    used = f"{llm_provider.resolve_model(SUMMARY_MODEL)} (summary), {graded_by}"
+    return {**summary, "ruleResults": rule_results, "model": used[:100]}
 
 
 class Dashboard:
@@ -379,8 +416,10 @@ class Dashboard:
 
 
 def serve(dashboard: Dashboard, openai_client, *, once: bool = False, rules: dict[str, str] | None = None,
-          poll_seconds: float = POLL_SECONDS, sleep=time.sleep) -> int:
-    """Reviews calls as they finish. Returns how many it reviewed."""
+          poll_seconds: float = POLL_SECONDS, sleep=time.sleep, grader=None) -> int:
+    """Reviews calls as they finish. Returns how many it reviewed. `grader` is
+    a client for the provider that grades the rules, when that is not the one
+    `openai_client` talks to."""
     rules = rules or load_rules()
     reviewed = 0
     announced = False
@@ -402,7 +441,7 @@ def serve(dashboard: Dashboard, openai_client, *, once: bool = False, rules: dic
         announced = False
         call_id = call["callId"]
         try:
-            review = review_call(call, rules, openai_client)
+            review = review_call(call, rules, openai_client, grader)
             body = {"status": "done", **review}
             failed = [r["rule"] for r in review["ruleResults"] if r["result"] == "FAIL"]
             logger.info(
@@ -442,10 +481,20 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{llm_provider.api_key_name()} is not set; reviews need it", file=sys.stderr)
         return 2
     logger.info("reviews use %s", llm_provider.provider())
+    grader = None
+    if llm_provider.judge_provider() != llm_provider.provider():
+        if llm_provider.api_key(llm_provider.judge_provider()):
+            grader = llm_provider.judge_client()
+            logger.info("rules are graded on %s", llm_provider.judge_provider())
+        else:
+            logger.warning(
+                "JUDGE_LLM_PROVIDER is %s but its key is not set; rules are graded on %s",
+                llm_provider.judge_provider(), llm_provider.provider(),
+            )
 
     with httpx.Client(timeout=REQUEST_TIMEOUT_SECONDS) as client:
         try:
-            serve(Dashboard(client), llm_provider.chat_client(), once=args.once)
+            serve(Dashboard(client), llm_provider.chat_client(), once=args.once, grader=grader)
         except KeyboardInterrupt:
             return 0
     return 0
