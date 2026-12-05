@@ -58,15 +58,18 @@ keep at 8,192 or more.
 A model name that is not an OpenAI one is used as it is, so a definition can
 name another provider's model directly.
 
-One thing can be moved on its own: the grader of test conversations
-(tests/eval/rubric.py). JUDGE_LLM_PROVIDER names the provider that grades, with
-that provider's own key and its <PREFIX>_STRONG_MODEL; left unset, the grader
-follows LLM_PROVIDER like everything else. It exists because an agent should
-not mark its own work: on Gemini's free plan the only model that carries a
-call is the lite one, and as a grader it gave the same sentence a pass one day
-and a fail the next. A grading request is small (about 600 to 1,800 tokens on
-the inbound set), so it fits a free plan the agent's 9,000-token turns do not,
-such as Groq's. The call reviewer's grading of real calls is not moved by it.
+One thing can be moved on its own: grading against the rules. That is the
+grader of test conversations (tests/eval/rubric.py) and the rule-grading step
+of the call reviewer (tools/call_reviewer.py). JUDGE_LLM_PROVIDER names the
+provider that grades, with that provider's own key and its
+<PREFIX>_STRONG_MODEL; left unset, grading follows LLM_PROVIDER like
+everything else. It exists because an agent should not mark its own work: on
+Gemini's free plan the only model that carries a call is the lite one, and as
+a grader it gave the same sentence a pass one day and a fail the next. A
+grading request is small next to the agent's 9,000-token turns (1,100 to 1,900
+tokens for a test conversation, which is graded on its own rules; about 5,000
+for a short real call, which is graded on all of them), so it fits a free plan
+the agent does not, such as Groq's. Call summaries stay on LLM_PROVIDER.
 
 Speech (hearing and speaking) is Sarvam either way and is not affected.
 """
