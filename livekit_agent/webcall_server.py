@@ -244,7 +244,11 @@ async def start_agent(request: Request):
         # this log effectively blind during an active call.
         env["PYTHONUNBUFFERED"] = "1"
         os.makedirs(os.path.join(HERE, "logs"), exist_ok=True)
-        log_file = open(os.path.join(HERE, "logs", "agent_output.log"), "w", encoding="utf-8")
+        # Appended to, not started again: switching between the inbound and the
+        # outbound agent used to wipe the log of the call just made.
+        log_file = open(os.path.join(HERE, "logs", "agent_output.log"), "a", encoding="utf-8")
+        log_file.write(f"\n===== {mode} agent started {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')} =====\n")
+        log_file.flush()
 
         if mode == "scripted":
             script_path = os.path.join(os.path.dirname(HERE), "script", "scripted_agent.py")
