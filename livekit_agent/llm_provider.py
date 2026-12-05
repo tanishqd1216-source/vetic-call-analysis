@@ -58,6 +58,16 @@ keep at 8,192 or more.
 A model name that is not an OpenAI one is used as it is, so a definition can
 name another provider's model directly.
 
+One thing can be moved on its own: the grader of test conversations
+(tests/eval/rubric.py). JUDGE_LLM_PROVIDER names the provider that grades, with
+that provider's own key and its <PREFIX>_STRONG_MODEL; left unset, the grader
+follows LLM_PROVIDER like everything else. It exists because an agent should
+not mark its own work: on Gemini's free plan the only model that carries a
+call is the lite one, and as a grader it gave the same sentence a pass one day
+and a fail the next. A grading request is small (about 600 to 1,800 tokens on
+the inbound set), so it fits a free plan the agent's 9,000-token turns do not,
+such as Groq's. The call reviewer's grading of real calls is not moved by it.
+
 Speech (hearing and speaking) is Sarvam either way and is not affected.
 """
 
@@ -126,8 +136,19 @@ def provider() -> str:
     return value
 
 
-def _service() -> _Service | None:
-    return _SERVICES.get(provider())
+def judge_provider() -> str:
+    """The provider that grades test conversations: JUDGE_LLM_PROVIDER, or the
+    one everything else uses."""
+    value = (os.environ.get("JUDGE_LLM_PROVIDER") or "").strip().lower()
+    if not value:
+        return provider()
+    if value not in PROVIDERS:
+        raise ValueError(f"JUDGE_LLM_PROVIDER must be one of {', '.join(PROVIDERS)}; got {value!r}")
+    return value
+
+
+def _service(name: str | None = None) -> _Service | None:
+    return _SERVICES.get(name or provider())
 
 
 def _setting(service: _Service, name: str) -> str | None:
@@ -140,8 +161,8 @@ def api_key_name() -> str:
     return service.key_names[0] if service else "OPENAI_API_KEY"
 
 
-def api_key() -> str | None:
-    service = _service()
+def api_key(provider_name: str | None = None) -> str | None:
+    service = _service(provider_name)
     for name in service.key_names if service else ("OPENAI_API_KEY",):
         key = (os.environ.get(name) or "").strip()
         if key:
@@ -157,16 +178,16 @@ def bedrock_region() -> str:
     return DEFAULT_BEDROCK_REGION
 
 
-def base_url() -> str | None:
+def base_url(provider_name: str | None = None) -> str | None:
     """The API address, or None for the client's own default (OpenAI)."""
-    service = _service()
+    service = _service(provider_name)
     if not service:
         return None
     usual = {
         "groq": GROQ_BASE_URL,
         "gemini": GEMINI_BASE_URL,
         "bedrock": BEDROCK_BASE_URL.format(region=bedrock_region()),
-    }[provider()]
+    }[provider_name or provider()]
     return (_setting(service, "BASE_URL") or usual).rstrip("/")
 
 
@@ -178,14 +199,19 @@ def is_openai_reasoning_model(model: str) -> bool:
     return model.startswith(_OPENAI_REASONING_PREFIXES)
 
 
-def resolve_model(model: str) -> str:
+def resolve_model(model: str, provider_name: str | None = None) -> str:
     """The model to actually ask, given the one a definition or tool names."""
-    service = _service()
+    service = _service(provider_name)
     if not service or not is_openai_model(model):
         return model
     if is_openai_reasoning_model(model):
         return _setting(service, "STRONG_MODEL") or service.strong_model
     return _setting(service, "LLM_MODEL") or service.model
+
+
+def judge_model(model: str) -> str:
+    """The model that grades a test conversation, given the one rubric.py names."""
+    return resolve_model(model, judge_provider())
 
 
 def reasoning_effort(model: str) -> str | None:
@@ -236,9 +262,20 @@ def accepts_temperature(model: str) -> bool:
     return not is_openai_reasoning_model(model)
 
 
-def chat_client():
+def chat_client(provider_name: str | None = None, **options):
     """A client for the chosen provider. The same class serves all of them."""
     from openai import OpenAI
 
-    url = base_url()
-    return OpenAI(api_key=api_key(), **({"base_url": url} if url else {}))
+    url = base_url(provider_name)
+    return OpenAI(api_key=api_key(provider_name), **({"base_url": url} if url else {}), **options)
+
+
+# A grading request that fails marks the whole conversation ERROR, and playing
+# it again costs every one of its requests. So the grader waits out a rate
+# limit a few more times than the client's default of two.
+JUDGE_MAX_RETRIES = 5
+
+
+def judge_client():
+    """A client for the provider that grades test conversations."""
+    return chat_client(judge_provider(), max_retries=JUDGE_MAX_RETRIES)

@@ -498,15 +498,16 @@ def judge_transcript(case: dict, transcript: str, client=None) -> dict:
     originally-planned Claude Sonnet 5 judge was blocked by an invalid
     ANTHROPIC_API_KEY; see PROGRESS notes). Returns the parsed verdict dict; never
     raises (API errors are caught and mapped to an "ERROR" overall verdict)."""
-    # With LLM_PROVIDER=groq both the client and the judge model are Groq's
-    # (see llm_provider.py), and the judge is no longer the agent's own vendor.
+    # The grader's provider is JUDGE_LLM_PROVIDER, or LLM_PROVIDER when that is
+    # not set (see llm_provider.py). JUDGE_MODEL is swapped for that provider's
+    # strong model. A client passed in must be one for that provider.
     import llm_provider
 
-    client = client or llm_provider.chat_client()
+    client = client or llm_provider.judge_client()
     prompt = build_judge_prompt(case, transcript)
     try:
         resp = client.chat.completions.create(
-            model=llm_provider.resolve_model(JUDGE_MODEL),
+            model=llm_provider.judge_model(JUDGE_MODEL),
             messages=[
                 {"role": "system", "content": JUDGE_SYSTEM_PROMPT},
                 {"role": "user", "content": prompt},

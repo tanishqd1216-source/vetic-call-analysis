@@ -450,9 +450,14 @@ def run_case(case: dict, definition, suite: Suite | None = None, client=None) ->
     """simulate_case() and the grade, in the shape run_eval.run_case returns."""
     import rubric
 
+    import llm_provider
+
     suite = suite or SUITES[definition.key]
     result = simulate_case(case, definition, suite, client)
-    verdict = rubric.judge_transcript(case, result["transcript"], client)
+    # The conversation's client grades it too, unless grading has a provider of
+    # its own (JUDGE_LLM_PROVIDER); then the grader makes its own client.
+    same_provider = llm_provider.judge_provider() == llm_provider.provider()
+    verdict = rubric.judge_transcript(case, result["transcript"], client if same_provider else None)
     return {
         **result,
         "verdict": verdict["overall"],

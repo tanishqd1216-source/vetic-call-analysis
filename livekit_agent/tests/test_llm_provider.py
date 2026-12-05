@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import llm_provider  # noqa: E402
 
 SETTINGS = (
-    "LLM_PROVIDER", "OPENAI_API_KEY", "GROQ_API_KEY", "GROK", "GROQ_BASE_URL", "GROQ_LLM_MODEL", "GROQ_STRONG_MODEL",
+    "LLM_PROVIDER", "JUDGE_LLM_PROVIDER", "OPENAI_API_KEY", "GROQ_API_KEY", "GROK", "GROQ_BASE_URL", "GROQ_LLM_MODEL", "GROQ_STRONG_MODEL",
     "GROQ_REASONING_EFFORT", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_BASE_URL", "GEMINI_LLM_MODEL",
     "GEMINI_STRONG_MODEL", "GEMINI_REASONING_EFFORT", "AWS_BEARER_TOKEN_BEDROCK", "BEDROCK_REGION", "AWS_REGION",
     "AWS_DEFAULT_REGION", "BEDROCK_BASE_URL", "BEDROCK_LLM_MODEL", "BEDROCK_STRONG_MODEL", "BEDROCK_REASONING_EFFORT",
@@ -158,6 +158,48 @@ def test_an_unknown_provider_is_refused(monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "grok")
     with pytest.raises(ValueError, match="LLM_PROVIDER"):
         llm_provider.provider()
+
+
+def test_the_grader_follows_the_agent_unless_it_is_given_a_provider_of_its_own(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-key")
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
+    assert llm_provider.judge_provider() == "gemini"
+    assert llm_provider.judge_model("gpt-5") == llm_provider.DEFAULT_GEMINI_STRONG_MODEL
+    assert str(llm_provider.judge_client().base_url).rstrip("/") == llm_provider.GEMINI_BASE_URL
+
+    monkeypatch.setenv("JUDGE_LLM_PROVIDER", " Groq ")
+    assert llm_provider.judge_provider() == "groq"
+    assert llm_provider.judge_model("gpt-5") == llm_provider.DEFAULT_GROQ_STRONG_MODEL
+    grader = llm_provider.judge_client()
+    assert str(grader.base_url).rstrip("/") == llm_provider.GROQ_BASE_URL
+    assert grader.api_key == "gsk_test"
+    assert grader.max_retries == llm_provider.JUDGE_MAX_RETRIES
+    # Nothing else moves: the agent, the simulated caller and the reviewer stay on Gemini.
+    assert llm_provider.provider() == "gemini"
+    assert llm_provider.resolve_model("gpt-5") == llm_provider.DEFAULT_GEMINI_STRONG_MODEL
+    assert llm_provider.resolve_model("gpt-4o-mini") == llm_provider.DEFAULT_GEMINI_MODEL
+    client = llm_provider.chat_client()
+    assert str(client.base_url).rstrip("/") == llm_provider.GEMINI_BASE_URL
+    assert client.api_key == "gemini-key"
+
+    monkeypatch.setenv("GROQ_STRONG_MODEL", "openai/gpt-oss-20b")
+    assert llm_provider.judge_model("gpt-5") == "openai/gpt-oss-20b"
+
+
+def test_the_grader_can_be_openai_while_the_agent_is_not(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("JUDGE_LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    assert llm_provider.judge_model("gpt-5") == "gpt-5"
+    assert llm_provider.judge_client().api_key == "sk-test"
+    assert "openai.com" in str(llm_provider.judge_client().base_url)
+
+
+def test_a_misspelt_grader_provider_is_refused(monkeypatch):
+    monkeypatch.setenv("JUDGE_LLM_PROVIDER", "grok")
+    with pytest.raises(ValueError, match="JUDGE_LLM_PROVIDER"):
+        llm_provider.judge_provider()
 
 
 def test_the_everyday_groq_model_is_told_to_think_briefly(monkeypatch):
