@@ -964,6 +964,7 @@ def simulate_case(case: dict, direction: str, base_rules: str, call_flow: str) -
     in_tok_total += it
     out_tok_total += ot
     turn_count += 1
+    desk.agent_spoke(agent_text)
     transcript_lines.append(f"AARYA: {agent_text}")
     transcript_lines += [f"  {t}" for t in tool_log]
 
@@ -973,8 +974,9 @@ def simulate_case(case: dict, direction: str, base_rules: str, call_flow: str) -
                 break
             transcript_lines.append(f"USER: {line}")
             agent_messages.append({"role": "user", "content": line})
-            desk.caller_spoke()
+            desk.caller_spoke(line)
             agent_text, tool_log, call_ended, (it, ot) = agent_turn(agent_messages, tools, desk)
+            desk.agent_spoke(agent_text)
             in_tok_total += it
             out_tok_total += ot
             turn_count += 1
@@ -997,9 +999,10 @@ def simulate_case(case: dict, direction: str, base_rules: str, call_flow: str) -
             transcript_lines.append(f"USER: {cust_text}")
             customer_messages.append({"role": "assistant", "content": cust_text})
             agent_messages.append({"role": "user", "content": cust_text})
-            desk.caller_spoke()
+            desk.caller_spoke(cust_text)
 
             agent_text, tool_log, call_ended, (it, ot) = agent_turn(agent_messages, tools, desk)
+            desk.agent_spoke(agent_text)
             in_tok_total += it
             out_tok_total += ot
             turn_count += 1

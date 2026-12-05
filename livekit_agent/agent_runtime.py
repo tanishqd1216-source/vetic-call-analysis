@@ -285,6 +285,7 @@ class ConfiguredAgent(Agent):
         # This call's bookings (see booking.py). Used by book_appointment, and by
         # end_call so a call does not end with a booking half done.
         self.booking = BookingDesk()
+        self._heard_agent_lines: set[str] = set()  # ids of the agent's lines the booking desk has heard
 
         self._dashboard_state: dict | None = None
         if definition.ops_dashboard:
@@ -311,9 +312,16 @@ class ConfiguredAgent(Agent):
         pass  # The greeting is triggered manually in run_call
 
     async def on_user_turn_completed(self, turn_ctx, new_message) -> None:
-        # The booking desk counts caller turns: a call may not end in the same
-        # turn an appointment was booked, before the caller has been told.
-        self.booking.caller_spoke()
+        # The booking desk hears the call. First what the agent has said since
+        # the caller last spoke (the times it offered), then what the caller
+        # said: it books only a time the caller said or agreed to, and a call
+        # may not end in the turn an appointment was booked.
+        for item in getattr(turn_ctx, "items", None) or []:
+            if getattr(item, "role", None) != "assistant" or item.id in self._heard_agent_lines:
+                continue
+            self._heard_agent_lines.add(item.id)
+            self.booking.agent_spoke(getattr(item, "text_content", None) or "")
+        self.booking.caller_spoke(getattr(new_message, "text_content", None) or "")
 
     @property
     def owner_name(self) -> str:
