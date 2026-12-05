@@ -1,9 +1,9 @@
 {
   "inbound": {
-    "agent_instructions_sha256": "cff05f984672cec6c62e518e119e76acc65e922411c29b872c1cc60dbd4d10f7",
+    "agent_instructions_sha256": "effc9ee5da628f570a25f68fcf3dec960d7b9ae52e3afbc20ad544d75536debc",
     "base_rules": {
-      "chars": 10438,
-      "sha256": "73438876b44a61852f2c44eae4c0407d6326db4f7bba94e428a60fb1fed1a92c"
+      "chars": 10568,
+      "sha256": "8c584d0ba1e35e7c39663d7781f5f1bfd03489ed154d199cab434c8002e4e955"
     },
     "call_flow": {
       "chars": 26731,
@@ -44,20 +44,20 @@
     },
     "prompts": {
       "call_start": {
-        "chars": 37171,
-        "sha256": "c7b21e753e5701a41bc406d6e98d17cd3c2e162319e3aa72de4e8f4d913a2c37"
+        "chars": 37301,
+        "sha256": "b0e9625fa300e44463b30df9aeb6391ab69bdc64e5e8527eb2ede074af1879bd"
       },
       "identified": {
-        "chars": 37631,
-        "sha256": "cff05f984672cec6c62e518e119e76acc65e922411c29b872c1cc60dbd4d10f7"
+        "chars": 37761,
+        "sha256": "effc9ee5da628f570a25f68fcf3dec960d7b9ae52e3afbc20ad544d75536debc"
       },
       "name_without_record": {
-        "chars": 37295,
-        "sha256": "464b628f919d73991e4848202187e3d444ef65a7969646578e1ff95e85e58da1"
+        "chars": 37425,
+        "sha256": "2f274ee857df85846c64290c854ba42a1815626bc1c686ecd86e5cfb99287767"
       },
       "record_without_name": {
-        "chars": 37507,
-        "sha256": "d365d751e703349de542b3a5a45d50fc4bcc43228233205c6839e90b32c3a1c9"
+        "chars": 37637,
+        "sha256": "4f1941abb13586ce11ba9c623567fb2dc9952758d2c5e6af9606d4271de4e63b"
       }
     },
     "tools": [
@@ -118,7 +118,7 @@
         "type": "function"
       },
       {
-        "description": "One-way reporting hook for an internal live ops dashboard — call this silently\nwhenever you move into a new phase of the call (Listening, Resolution Lookup,\nOffering Resolution, Wrapping Up), per the DASHBOARD REPORTING RULE. Purely for\nobservability: it has no effect on the conversation, nothing is read back from\nit, and the caller must never be told about it.",
+        "description": "One-way reporting hook for an internal live ops dashboard — call this silently\nwhenever you move into a new phase of the call (Listening, Resolution Lookup,\nOffering Resolution, Wrapping Up), per the DASHBOARD REPORTING RULE. Pass\n`category`, the matched complaint category, as soon as you have identified it\nand again on every later call. Purely for observability: it has no effect on\nthe conversation, nothing is read back from it, and the caller must never be\ntold about it.",
         "name": "report_dashboard_state",
         "parameters": {
           "properties": {
@@ -176,10 +176,10 @@
     ]
   },
   "outbound": {
-    "agent_instructions_sha256": "6d0067c196706f9df14e715e8a54afdcd0e39a0cd08fecee0d90b7ff4f9608bd",
+    "agent_instructions_sha256": "10e0203a94cac1e903bc28a76cc3df6037f4b388b238bbca29998376aaf93db0",
     "base_rules": {
-      "chars": 8018,
-      "sha256": "2842a9182d1b077262606ec4e2e7747a7b910993e3b255fa6038334a6d7185f1"
+      "chars": 8148,
+      "sha256": "b07e0cb9be163c4b4067cbd3706209903bb41700fcf27734c11ac060b1825f3e"
     },
     "call_flow": {
       "chars": 24040,
@@ -220,28 +220,28 @@
     },
     "prompts": {
       "grooming": {
-        "chars": 32391,
-        "sha256": "6d0067c196706f9df14e715e8a54afdcd0e39a0cd08fecee0d90b7ff4f9608bd"
+        "chars": 32521,
+        "sha256": "10e0203a94cac1e903bc28a76cc3df6037f4b388b238bbca29998376aaf93db0"
       },
       "no_fields": {
-        "chars": 32243,
-        "sha256": "01dbd283c97c9667d3a10215d5f6839b9f33ddcda42f2dea09699cbe54226509"
+        "chars": 32373,
+        "sha256": "437dcd7f479a4396c9c43464856ef73dd94bf9e773a96946fb205c6d994c113c"
       },
       "no_record": {
-        "chars": 32064,
-        "sha256": "49d2a39b3aa836d16056ccce2644dc8172c76d4c3914c17633c80d6bba4076d4"
+        "chars": 32194,
+        "sha256": "3ed72a5434e7676f440b661e1536a82a7c699eaeb7fe27762dc5ad6ef37f53e3"
       },
       "opd": {
-        "chars": 32322,
-        "sha256": "775d200acee9145b07150b396ef4e3594bbe21c5cbd4bdddbe3eb1d3360eae4f"
+        "chars": 32452,
+        "sha256": "a4be5bb5bda6d3ca2004bde2318e0b505585a2cec5febd7dbb4d9e9e639efca2"
       },
       "other_service": {
-        "chars": 32302,
-        "sha256": "a0cc9baee317693fff387e631ae7312e9ae4328ccfe4e8736f1a01e4e7cc6f63"
+        "chars": 32432,
+        "sha256": "f6b20b98891329535f9623eec3862aac99be47ed8e66e86aa0424a80445ac693"
       },
       "pet_name_nan": {
-        "chars": 32300,
-        "sha256": "24022d6113e7dcd04faf168f3ac7a1b1928e4db0f2c91f0294523bc182d0b99d"
+        "chars": 32430,
+        "sha256": "57157f65684574255d36bcb8a477a280e58ccac108447312cde9fd2fa4979474"
       }
     },
     "tools": [
@@ -284,7 +284,7 @@
         "type": "function"
       },
       {
-        "description": "One-way reporting hook for an internal live ops dashboard — call this silently\nwhenever you move into a new phase of the call (Listening, Resolution Lookup,\nOffering Resolution, Wrapping Up), per the DASHBOARD REPORTING RULE. Purely for\nobservability: it has no effect on the conversation, nothing is read back from\nit, and the caller must never be told about it.",
+        "description": "One-way reporting hook for an internal live ops dashboard — call this silently\nwhenever you move into a new phase of the call (Listening, Resolution Lookup,\nOffering Resolution, Wrapping Up), per the DASHBOARD REPORTING RULE. Pass\n`category`, the matched complaint category, as soon as you have identified it\nand again on every later call. Purely for observability: it has no effect on\nthe conversation, nothing is read back from it, and the caller must never be\ntold about it.",
         "name": "report_dashboard_state",
         "parameters": {
           "properties": {

@@ -34,6 +34,7 @@ from livekit.agents.voice import Agent, AgentSession
 import runtime_paths
 from agent_definition import AgentDefinition
 from booking import BookingDesk
+from call_stage import NOTED, StageReports
 from agent_shared import (
     LATENCY_HEADER,
     build_llm,
@@ -283,6 +284,7 @@ class ConfiguredAgent(Agent):
         self._owner_name = owner_name if definition.customer_context == "preloaded" else ""
         self._user_context = ""
         self._lookup_attempts = 0
+        self.stage_reports = StageReports()  # what report_dashboard_state answers (see call_stage.py)
         # This call's bookings (see booking.py). Used by book_appointment, and by
         # end_call so a call does not end with a booking half done.
         self.booking = BookingDesk()
@@ -461,9 +463,11 @@ class ConfiguredAgent(Agent):
         async def report_dashboard_state(phase: str, category: str = "", resolution: str = "") -> str:
             """One-way reporting hook for an internal live ops dashboard — call this silently
             whenever you move into a new phase of the call (Listening, Resolution Lookup,
-            Offering Resolution, Wrapping Up), per the DASHBOARD REPORTING RULE. Purely for
-            observability: it has no effect on the conversation, nothing is read back from
-            it, and the caller must never be told about it."""
+            Offering Resolution, Wrapping Up), per the DASHBOARD REPORTING RULE. Pass
+            `category`, the matched complaint category, as soon as you have identified it
+            and again on every later call. Purely for observability: it has no effect on
+            the conversation, nothing is read back from it, and the caller must never be
+            told about it."""
             log.info("report_dashboard_state: phase=%s category=%s resolution=%s", phase, category, resolution)
             self._dashboard_state["phase"] = phase
             self._dashboard_state["updated_at"] = datetime.datetime.now().isoformat()
@@ -473,7 +477,10 @@ class ConfiguredAgent(Agent):
                 self._dashboard_state["resolution"] = resolution
             self._write_dashboard_state()
             fire_event(get_job_context().room.name, self.definition.direction, "phase_change", self._dashboard_state)
-            return "noted"
+            answer = self.stage_reports.answer(phase, category)
+            if answer != NOTED:
+                log.info("report_dashboard_state: no category reported yet, asking for it")
+            return answer
 
         return report_dashboard_state
 

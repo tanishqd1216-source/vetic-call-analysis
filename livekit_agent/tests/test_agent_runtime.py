@@ -275,6 +275,31 @@ def test_outbound_reports_its_stage(effects, tmp_path):
     assert not (tmp_path / "dashboard_state.json").exists()
 
 
+def test_a_call_that_skipped_the_lookup_report_is_asked_for_its_category(effects, tmp_path):
+    """The live outbound call of 2026-12-05 went from Listening straight to
+    Offering Resolution, and ended with no category on the calling page."""
+    agent = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita", user_context=RECORD)
+    report = tool(agent, "report_dashboard_state")
+    assert asyncio.run(report(phase="Listening")) == "noted"
+    answer = asyncio.run(report(phase="Offering Resolution", resolution="A free clinic visit."))
+    assert answer.startswith("noted, but the complaint category has not been reported")
+    assert outbound_state(tmp_path)["category"] == ""
+
+    category = "Pet got a cut or injury during grooming session"
+    assert asyncio.run(report(phase="Offering Resolution", category=category)) == "noted"
+    assert outbound_state(tmp_path)["category"] == category
+    assert outbound_state(tmp_path)["resolution"] == "A free clinic visit."
+    assert effects[-1][3]["category"] == category
+    assert asyncio.run(report(phase="Wrapping Up")) == "noted"
+
+
+def test_both_agents_are_told_to_keep_passing_the_category():
+    for module in (agent_inbound, agent_outbound):
+        prompt = module.build_instructions("", "")
+        assert 'phase="Offering Resolution", the matched category name again' in prompt
+        assert "pass it as category on every later call" in prompt
+
+
 def test_inbound_starts_with_a_fresh_dashboard_state_and_an_agent_without_stage_tracking_has_none(tmp_path):
     inbound = agent_runtime.ConfiguredAgent(INBOUND, "prompt", "hello")
     written = json.loads((tmp_path / "dashboard_state.json").read_text(encoding="utf-8"))
