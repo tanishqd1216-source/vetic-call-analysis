@@ -301,6 +301,34 @@ def test_the_call_does_not_end_with_a_booking_half_done(effects):
     assert [e[0] for e in effects] == ["event", "say", "playout_done", "delete_room"]
 
 
+def test_the_booking_desk_hears_the_call_and_refuses_a_time_the_caller_never_agreed_to():
+    """The live call of 2026-12-05, as the runtime sees it: each time the caller
+    finishes speaking it is given the conversation so far and the new line."""
+    def line(item_id, role, text):
+        return types.SimpleNamespace(id=item_id, role=role, text_content=text)
+
+    def caller_says(agent, history, text):
+        asyncio.run(agent.on_user_turn_completed(types.SimpleNamespace(items=history), line("new", "user", text)))
+
+    agent = agent_runtime.ConfiguredAgent(INBOUND, "prompt", "hello")
+    history = [line("a1", "assistant", "Hello, how can I help you today?")]
+    caller_says(agent, history, "Book me for tomorrow morning")
+    history += [line("u1", "user", "Book me for tomorrow morning"),
+                line("tool", None, None),   # a tool call sits in the history too and is not speech
+                line("a2", "assistant", "Would 10 AM tomorrow work for you?")]
+    caller_says(agent, history, "Book anytime between 6 AM to 9 PM.")
+
+    answer = book(agent, appointment_type="grooming", day="tomorrow", time="6 PM")
+    assert answer.startswith("NOT BOOKED: the caller has not said 6 PM")
+    assert agent.booking.booked is None
+
+    history += [line("u2", "user", "Book anytime between 6 AM to 9 PM."),
+                line("a3", "assistant", "Would 6 PM tomorrow work for you?")]
+    caller_says(agent, history, "Yes, sure.")
+    answer = book(agent, appointment_type="grooming", day="tomorrow", time="6 PM")
+    assert answer.startswith("BOOKED: grooming, 6 PM tomorrow.")
+
+
 # ── Identity lookup ───────────────────────────────────────────────────────────
 
 RECORD = (

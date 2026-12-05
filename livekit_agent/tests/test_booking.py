@@ -195,3 +195,118 @@ def test_a_booking_can_be_changed():
     assert desk.end_call_blocker() is not None
     desk.caller_spoke()
     assert desk.end_call_blocker() is None
+
+
+# ── The caller has to have said the time, or agreed to it ────────────────────
+
+from booking import times_said  # noqa: E402
+
+
+@pytest.mark.parametrize("speech, times", [
+    ("Yes, sure, 6 PM, that will do.", [(6, 0, "PM")]),
+    ("Can I come at six tomorrow?", [(6, 0, "")]),
+    ("Half past ten in the morning works.", [(10, 30, "AM")]),
+    ("Seven o'clock is fine.", [(7, 0, "")]),
+    ("18:30 would be best.", [(6, 30, "PM")]),
+    ("Book anytime between 6 AM to 9 PM.", [(6, 0, "AM"), (9, 0, "PM")]),
+    ("Would 6 PM tomorrow work for you?", [(6, 0, "PM")]),
+    # Numbers that are not times.
+    ("I have two dogs and one cat.", []),
+    ("My number is 9876543210.", []),
+    ("His last grooming was on 20 November 2026.", []),
+    ("Yes, that works.", []),
+    ("", []),
+])
+def test_the_times_in_a_sentence(speech, times):
+    assert times_said(speech) == times
+
+
+def heard(desk, *lines):
+    """Plays lines of a call to the desk: ("caller", text) or ("agent", text)."""
+    for who, text in lines:
+        desk.caller_spoke(text) if who == "caller" else desk.agent_spoke(text)
+
+
+def test_a_time_the_agent_picked_out_of_a_window_is_not_booked():
+    """The live call of 2026-12-05: the agent offered 10 AM, the caller said
+    "anytime between 6 AM to 9 PM", and the agent booked 6 PM unasked."""
+    desk = BookingDesk()
+    heard(desk,
+          ("caller", "Book me for tomorrow morning"),
+          ("agent", "I cannot book for a window or a part of the day. Would 10 AM tomorrow work for you?"),
+          ("caller", "Book anytime between 6 AM to 9 PM."))
+
+    booked, message = desk.request("grooming", "tomorrow", "6 PM")
+    assert booked is False and desk.booked is None and desk.pending is True
+    assert message.startswith("NOT BOOKED: the caller has not said 6 PM and has not agreed to it.")
+    assert 'Ask them "Would 6 PM tomorrow work for you?"' in message
+    assert "do not tell the caller that anything is" in message
+    assert desk.end_call_blocker() is not None      # and the call cannot end on that
+
+    heard(desk, ("agent", "Would 6 PM tomorrow work for you?"), ("caller", "Yes, that works."))
+    booked, message = desk.request("grooming", "tomorrow", "6 PM")
+    assert booked is True and message.startswith("BOOKED: grooming, 6 PM tomorrow.")
+
+
+def test_a_time_the_caller_said_is_booked_straight_away():
+    desk = BookingDesk()
+    heard(desk, ("agent", "What time works best for you?"), ("caller", "Tomorrow at 10 AM please."))
+    assert desk.request("clinic visit", "tomorrow", "10 AM")[0] is True
+
+
+def test_a_time_said_without_am_or_pm_matches_the_half_of_the_day_the_agent_books():
+    desk = BookingDesk()
+    heard(desk, ("caller", "Can I come at six tomorrow?"))
+    assert desk.request("clinic visit", "tomorrow", "6 PM")[0] is True
+
+
+def test_a_time_the_agent_offered_and_the_caller_accepted_is_booked():
+    """Also when the transcriber mangles the reply ("10 mm was for me")."""
+    desk = BookingDesk()
+    heard(desk,
+          ("caller", "Anytime tomorrow morning works."),
+          ("agent", "Would 10 AM tomorrow work for you?"),
+          ("caller", "Uh yeah, 10 mm was for me."))
+    assert desk.request("clinic visit", "tomorrow", "10 AM")[0] is True
+
+
+def test_an_offer_is_not_agreed_to_until_the_caller_has_answered():
+    desk = BookingDesk()
+    heard(desk, ("caller", "Anytime tomorrow evening works for me."))
+    assert desk.request("clinic visit", "tomorrow", "evening")[0] is False   # the tool suggests 6 PM
+    # The agent tries to book its own suggestion in the same turn, before asking.
+    assert desk.request("clinic visit", "tomorrow", "6 PM")[0] is False
+    heard(desk, ("caller", "Yes sure."))
+    assert desk.request("clinic visit", "tomorrow", "6 PM")[0] is True
+
+
+def test_a_caller_who_turns_the_offer_down_is_asked_again_not_booked():
+    desk = BookingDesk()
+    heard(desk,
+          ("caller", "Sometime tomorrow evening."),
+          ("agent", "Would 6 PM tomorrow work for you?"),
+          ("caller", "No, that is too early for me."))
+    assert desk.request("clinic visit", "tomorrow", "6 PM")[0] is False
+
+
+def test_a_caller_who_names_another_time_gets_that_time():
+    desk = BookingDesk()
+    heard(desk,
+          ("caller", "Sometime tomorrow evening."),
+          ("agent", "Would 6 PM tomorrow work for you?"),
+          ("caller", "No, make it 7:30 PM."))
+    assert desk.request("clinic visit", "tomorrow", "6 PM")[0] is False
+    assert desk.request("clinic visit", "tomorrow", "7:30 PM")[0] is True
+
+
+def test_a_loose_time_from_the_caller_is_not_a_time_they_chose():
+    desk = BookingDesk()
+    heard(desk, ("caller", "Around 6 PM tomorrow I guess."))
+    assert desk.request("clinic visit", "tomorrow", "6 PM")[0] is False
+
+
+def test_without_the_callers_words_the_agreement_check_is_not_applied():
+    """A runtime that only counts turns still gets the first check."""
+    desk = BookingDesk()
+    desk.caller_spoke()
+    assert desk.request("clinic visit", "tomorrow", "6 PM")[0] is True

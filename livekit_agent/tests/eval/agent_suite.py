@@ -390,13 +390,15 @@ def simulate_case(case: dict, definition, suite: Suite, client=None) -> dict:
     in_total = out_total = turns = 0
     ended = False
     desk = BookingDesk()
+    desk.agent_spoke(greeting)
 
     def agent_replies(caller_text: str) -> str:
         nonlocal in_total, out_total, turns, ended
         lines.append(f"USER: {caller_text}")
         messages.append({"role": "user", "content": caller_text})
-        desk.caller_spoke()
+        desk.caller_spoke(caller_text)
         spoken, notes, ended, in_tokens, out_tokens = _agent_turn(client, definition, messages, tools, suite, desk)
+        desk.agent_spoke(spoken)
         in_total, out_total, turns = in_total + in_tokens, out_total + out_tokens, turns + 1
         lines.extend(f"  {note}" for note in notes)
         if spoken:

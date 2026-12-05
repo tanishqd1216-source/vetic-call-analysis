@@ -9,8 +9,15 @@ what the tool runs:
 
   - check_slot() accepts one day and one clock time and refuses anything else,
     saying what the agent should do next;
-  - BookingDesk holds one call's booking state and says whether the call may
-    end: not while a booking is half done, and not in the same turn it was made.
+  - BookingDesk holds one call's booking state. It hears what the caller and
+    the agent say, and books a time only if the caller said that time or was
+    offered it and has answered since. It also says whether the call may end:
+    not while a booking is half done, and not in the same turn it was made.
+
+The second check was added after a live call on 2026-12-05. The agent offered
+10 AM, the caller answered "anytime between 6 AM to 9 PM", and the agent booked
+6 PM: one specific time, so check_slot() passed it, but a time the agent had
+picked and the caller had never heard.
 
 Standard library only. The live runtime (agent_runtime.py) and the test
 runners (tests/eval/) run this same code, so a test conversation is refused
@@ -56,6 +63,16 @@ _VAGUE_DAY = re.compile(
     r"(this|next|coming|the) (week|month)|few days|couple of days)\b"
 )
 _CLOCK = re.compile(r"(?<![\d:.])(\d{1,2})(?:[:.](\d{2}))?(?!\d)\s*(a\.?m\b\.?|p\.?m\b\.?)?")
+# In a caller's sentence, the words that make a time loose. Narrower than
+# _VAGUE_TIME, which reads a tool argument: speech is full of "to", "and", "or".
+_LOOSE_IN_SPEECH = re.compile(
+    r"\b(between|around|about|roughly|approximately|approx|after|before|any ?time|some ?time|"
+    r"whenever|onwards?|flexible)\b|\d\s*ish\b|\d\s*[-–—]\s*\d"
+)
+# A caller's reply that is not a yes to the time they were offered.
+_DECLINES = re.compile(
+    r"\b(no|nope|nah|not|don'?t|do not|can'?t|cannot|won'?t|another|different|instead|later|earlier|rather)\b"
+)
 # A two-part date needs a slash: "6-9" in "6-9 PM" is a window, not the 6th of September.
 _DATE_NUMERIC = re.compile(r"\b(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}-\d{1,2}-\d{2,4}|\d{1,2}/\d{1,2}(?:/\d{2,4})?)\b")
 _DATE_DAY_FIRST = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)?(?:\s+of)?\s+" + _MONTH + r"\b")
@@ -212,6 +229,38 @@ def _read_time(text: str) -> tuple[str, str, str]:
     return "", "unclear_time", ""
 
 
+def times_said(text: str) -> list[tuple[int, int, str]]:
+    """Every clock time in a piece of speech, as (hour, minute, "AM" | "PM" | "").
+    Speech has other numbers in it ("I have two dogs"), so a number counts only
+    when something marks it as a time: AM or PM, minutes, "o'clock", "at"
+    before it, or a part of the day in the same sentence."""
+    text = re.sub(r"\bo'? ?clock\b", " oclock ", _without_day_words(_clean(text)))
+    text = re.sub(r"\s+", " ", _spell_out_to_digits(text)).strip()
+    half = _meridiem(None, text)
+    found = []
+    for match in _CLOCK.finditer(text):
+        hour, minute, marker = int(match.group(1)), int(match.group(2) or 0), match.group(3)
+        before, after = text[:match.start()].rstrip(), text[match.end():].lstrip()
+        is_a_time = (marker or match.group(2) or half or after.startswith("oclock")
+                     or before == "at" or before.endswith(" at"))
+        if not is_a_time or minute > 59 or hour > 23:
+            continue
+        if marker:
+            meridiem = "AM" if marker.startswith("a") else "PM"
+        elif hour > 12 or hour == 0:
+            meridiem, hour = ("PM" if hour >= 12 else "AM"), hour % 12 or 12
+        else:
+            meridiem = half
+        if 1 <= hour <= 12:
+            found.append((hour, minute, meridiem))
+    return found
+
+
+def _same_time(said: tuple[int, int, str], wanted: tuple[int, int, str]) -> bool:
+    """A time said without AM or PM ("at six") matches either half of the day."""
+    return said[:2] == wanted[:2] and said[2] in ("", wanted[2])
+
+
 def check_slot(day: str, time: str) -> Check:
     """Is this one specific time on one specific day?"""
     day_text, time_text = _clean(day), _clean(time)
@@ -268,16 +317,63 @@ class BookingDesk:
         self.pending = False          # a booking was asked for and refused, and not yet made
         self._booked_turn: int | None = None
         self._end_refused_turn: int | None = None
+        # What has been said on the call, for the agreement check.
+        self._heard = False                                   # the runtime is passing the caller's words
+        self._caller_named: list[tuple[int, int, str]] = []   # single times the caller has said
+        self._offered: dict[tuple[int, int, str], int] = {}   # times the agent offered -> the turn it was in
+        self._last_caller_words = ""
 
-    def caller_spoke(self) -> None:
+    def caller_spoke(self, text: str = "") -> None:
+        """The caller finished a turn. `text` is what they said, when the
+        runtime has it; without it the agreement check is not applied."""
         self.turn += 1
+        words = _clean(text)
+        self._last_caller_words = words
+        if not words:
+            return
+        self._heard = True
+        times = times_said(words)
+        # "between 6 AM and 9 PM" names two times and "around 6 PM" a loose one: neither is a time they chose.
+        if len(times) == 1 and not _LOOSE_IN_SPEECH.search(words):
+            self._caller_named.append(times[0])
+
+    def agent_spoke(self, text: str) -> None:
+        """The agent said this to the caller. Any time in it has now been offered."""
+        for time in times_said(text):
+            self._offered.setdefault(time, self.turn)
+
+    def _agreed_to(self, slot: Slot) -> bool:
+        """Did the caller say this time, or hear it offered and answer without declining?"""
+        if not self._heard:
+            return True
+        wanted = times_said(slot.time)[0]
+        if any(_same_time(said, wanted) for said in self._caller_named):
+            return True
+        offered_before_they_last_spoke = any(
+            _same_time(time, wanted) and turn < self.turn for time, turn in self._offered.items()
+        )
+        return offered_before_they_last_spoke and not _DECLINES.search(self._last_caller_words)
 
     def request(self, appointment_type: str, day: str, time: str) -> tuple[bool, str]:
-        """Book it if it is one specific time. Returns (booked, what to tell the model)."""
+        """Book it if it is one specific time that the caller said or agreed
+        to. Returns (booked, what to tell the model)."""
         check = check_slot(day, time)
         if not check.ok:
             self.pending = True
+            if check.suggestion:  # the agent is about to offer this
+                for suggested in times_said(check.suggestion):
+                    self._offered.setdefault(suggested, self.turn)
             return False, _refusal(check, day, time)
+        if not self._agreed_to(check.slot):
+            self.pending = True
+            self._offered.setdefault(times_said(check.slot.time)[0], self.turn)
+            spoken = check.slot.spoken
+            return False, (
+                f"NOT BOOKED: the caller has not said {check.slot.time} and has not agreed to it. Nothing is "
+                f'booked, so do not tell the caller that anything is. Ask them "Would {spoken} work for you?" '
+                "and wait for their answer. When they say yes, call book_appointment again with that day and "
+                "time. If they name another time, use the time they name."
+            )
         self.booked = check.slot
         self.appointment_type = re.sub(r"\s+", " ", str(appointment_type or "")).strip() or "appointment"
         self.pending = False
