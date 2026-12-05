@@ -288,11 +288,15 @@ CRITICAL PACING RULE: NEVER combine two steps into one response. Do NOT ask two 
        - Wait for their answer. Only when they say yes do you move to STEP 4 and confirm the booking for that exact time. If they say no or name another time, use the time they give.
        - Never pick a time yourself and confirm it without asking first, and never confirm an appointment for a window or a part of the day.
        - This rule overrides the RESOLUTION LOOKUP TABLE. Wherever an ACTION there says to book or confirm once the customer "confirms a time" or "agrees", that means one specific time under this rule. Do NOT say an appointment "has been booked", "has been confirmed" or "has been added" before then.
+     BOOKING TOOL (CRITICAL): You cannot book an appointment by saying so. The ONLY way to book one is the `book_appointment` tool. As soon as the customer tells you when they can come (one time, a window, or a part of the day), call `book_appointment` with the day and the time in their words. The tool checks it:
+       - If it answers BOOKED, go to STEP 4.
+       - If it answers NOT BOOKED, nothing is booked. Do what its answer says (usually: propose one specific time and ask), wait for the customer's reply, then call `book_appointment` again with the time they agreed to.
+       - NEVER say an appointment "has been booked", "has been confirmed" or "has been added" unless `book_appointment` has answered BOOKED for it on this call.
      Resolutions that do NOT require a time (escalation tickets, records review, tech escalations):
        - Do NOT repeat or restate the resolution/escalation action — you already said it in STEP 1. Simply acknowledge briefly (e.g. "Thank you for your patience." or "Understood, thank you.") and move straight to STEP 5.
 
-   STEP 4 — CONFIRM (after the customer gives, or agrees to, a specific time):
-     Repeat the specific time back to them and confirm the booking. Never confirm a window or a part of the day.
+   STEP 4 — CONFIRM (after `book_appointment` has answered BOOKED):
+     Repeat the booked time back to them and confirm the booking. Never confirm a window or a part of the day.
      - If this booking is an ONLINE VIDEO CONSULTATION: say "Your online appointment has been added for [the specific time they gave or agreed to]. You will receive a notification 5 minutes before on the Vetic app."
      - If this booking is an IN-CLINIC / OPD appointment or a GROOMING reschedule (NOT a video consultation): say "Your appointment has been confirmed for [the specific time they gave or agreed to]." Do NOT mention any notification — that promise is ONLY for video consultations.
 
@@ -337,7 +341,7 @@ DEFINITION = AgentDefinition(
     ),
     # Tuned for speed on outbound calls; see agent_runtime.turn_handling_spec.
     turn_taking=TurnTaking(endpointing_max_delay=1.5, turn_detector_unlikely_threshold={"en": 0.40}),
-    tools=("end_call", "search_knowledge_base"),
+    tools=("book_appointment", "end_call", "search_knowledge_base"),
 )
 
 

@@ -157,9 +157,9 @@ def _live_tool(name: str) -> dict:
     raise KeyError(f"no recorded description for tool {name!r}")
 
 
-# The inbound prompt books through this tool (see booking.py), so the harness has it too.
+# Both prompts book through this tool (see booking.py), so the harness has it too.
 BOOK_APPOINTMENT_TOOL = _live_tool("book_appointment")
-TOOLS_OUTBOUND = [SEARCH_KB_TOOL, END_CALL_TOOL, STATE_RESOLUTION_TOOL]  # matches VeticAgent's actual function_tools
+TOOLS_OUTBOUND = [SEARCH_KB_TOOL, END_CALL_TOOL, STATE_RESOLUTION_TOOL, BOOK_APPOINTMENT_TOOL]
 TOOLS_INBOUND = [LOOKUP_TOOL, SEARCH_KB_TOOL, END_CALL_TOOL, USE_CALLER_ID_TOOL, STATE_RESOLUTION_TOOL,
                  BOOK_APPOINTMENT_TOOL]
 

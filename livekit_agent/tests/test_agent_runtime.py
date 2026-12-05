@@ -10,6 +10,7 @@ of side effects when a call ends, and the identity lookup.
 """
 
 import asyncio
+import dataclasses
 import json
 import os
 import sys
@@ -260,7 +261,40 @@ def test_only_agents_that_switch_the_booking_tool_on_have_it():
     inbound = agent_runtime.ConfiguredAgent(INBOUND, "prompt", "hello")
     outbound = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita")
     assert "book_appointment" in [t.info.name for t in inbound.tools]
-    assert "book_appointment" not in [t.info.name for t in outbound.tools]
+    assert "book_appointment" in [t.info.name for t in outbound.tools]
+
+    without = dataclasses.replace(OUTBOUND, tools=("end_call", "search_knowledge_base"))
+    agent = agent_runtime.ConfiguredAgent(without, "prompt", "hello", "Kavita")
+    assert "book_appointment" not in [t.info.name for t in agent.tools]
+
+
+def test_both_agents_are_told_to_book_through_the_tool():
+    for module in (agent_inbound, agent_outbound):
+        prompt = module.build_instructions("", "")
+        assert "The ONLY way to book one is the `book_appointment` tool" in prompt
+        assert "STEP 4 — CONFIRM (after `book_appointment` has answered BOOKED)" in prompt
+
+
+def test_an_outbound_call_books_only_a_time_the_customer_agreed_to(effects):
+    """The live outbound call of 2026-12-05, with the tool: "tomorrow morning"
+    is not booked, 10 AM is booked once the customer has said yes to it, and
+    the call cannot end before they have heard the confirmation."""
+    agent = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita")
+    ctx = types.SimpleNamespace(session=FakeSession(effects))
+    caller_speaks(agent)
+    answer = book(agent, appointment_type="grooming", day="tomorrow", time="morning")
+    assert answer.startswith("NOT BOOKED:") and "Would 10 AM tomorrow work for you?" in answer
+    assert asyncio.run(tool(agent, "end_call")(ctx)).startswith("NOT ENDED:")
+
+    caller_speaks(agent)  # "Yes, that works."
+    answer = book(agent, appointment_type="grooming", day="tomorrow", time="10 AM")
+    assert answer.startswith("BOOKED: grooming, 10 AM tomorrow.")
+    assert asyncio.run(tool(agent, "end_call")(ctx)).startswith("NOT ENDED:")  # not yet told
+    assert effects == []
+
+    caller_speaks(agent)  # heard the confirmation, "that's all"
+    assert asyncio.run(tool(agent, "end_call")(ctx)) is None
+    assert effects[-1] == ("event", "outbound", "call_ended", {"owner": "Kavita", "reason": "normal"})
 
 
 def test_a_specific_time_is_booked():
@@ -629,7 +663,7 @@ def test_an_outbound_call_is_set_up_from_its_definition(monkeypatch, customer_db
     assert session.kwargs == {"turn_handling": agent_runtime.turn_handling_spec(OUTBOUND)}
     assert set(session.handlers) == EXPECTED_HANDLERS
     assert agent.instructions == agent_outbound.build_instructions(RECORD, "Kavita")
-    assert [t.info.name for t in agent.tools] == ["end_call", "search_knowledge_base"]
+    assert [t.info.name for t in agent.tools] == ["book_appointment", "end_call", "search_knowledge_base"]
     assert session.started_with["room"].name == ROOM
     assert session.said == ["Good morning, am I speaking with Kavita? This is Aarya calling from Vetic."]
 

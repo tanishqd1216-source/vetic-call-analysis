@@ -176,14 +176,14 @@
     ]
   },
   "outbound": {
-    "agent_instructions_sha256": "8188e4254e2381f87d80f74b0831a648aa949373037eeca44196795a8a4fe357",
+    "agent_instructions_sha256": "8076f4273fc3f9b647339821c3f2ce85ce0523dfd6ef19eaa6ff67a4e50b1244",
     "base_rules": {
       "chars": 7192,
       "sha256": "33f820e0814fc06a80482f332707954581bcff7688b70011568475d33748deb1"
     },
     "call_flow": {
-      "chars": 23312,
-      "sha256": "27dc45adaa5745f8a87e42af0d2969814c8c8acc21366e456a2061e05ada0ebe"
+      "chars": 24040,
+      "sha256": "0df4d03dd60728f5f8f8a23abcab1cdc81bdbf7a290b11cbb0b7bff362ac19a8"
     },
     "components": {
       "llm": {
@@ -220,31 +220,59 @@
     },
     "prompts": {
       "grooming": {
-        "chars": 30837,
-        "sha256": "8188e4254e2381f87d80f74b0831a648aa949373037eeca44196795a8a4fe357"
+        "chars": 31565,
+        "sha256": "8076f4273fc3f9b647339821c3f2ce85ce0523dfd6ef19eaa6ff67a4e50b1244"
       },
       "no_fields": {
-        "chars": 30689,
-        "sha256": "766f57ef78c694a5912cbe60af6f64471d0fabde60b78fe09e666f6126476c63"
+        "chars": 31417,
+        "sha256": "53645a1de6fdd52d5cb1ab8d5a71a05f1b61d38ccff638dd60c64d30000ede44"
       },
       "no_record": {
-        "chars": 30510,
-        "sha256": "2b5698fddfe1831698d871da9aaf694d208a4ac1ab2df26b0111d63a833e0148"
+        "chars": 31238,
+        "sha256": "ef9e739dbea4439f8b0dfb406900805af8ae43bb670fe1a537e70fb602157282"
       },
       "opd": {
-        "chars": 30768,
-        "sha256": "b8e6292c83f94e182232fcef00c1530cee21d578954fc7f2bf5380e45f07032c"
+        "chars": 31496,
+        "sha256": "08c7267819f0521bdfde8915bb9963e05eab08d3857dcaa46ca46a26d500cf09"
       },
       "other_service": {
-        "chars": 30748,
-        "sha256": "33849d8726236edfb84f61400bdc4a16134e5d75a79b13504da29567527a7b3a"
+        "chars": 31476,
+        "sha256": "7f6ce4d8a1bfdd26bfc42aed0f161a5d28b7006d6f98ed7f86e7569955798f7d"
       },
       "pet_name_nan": {
-        "chars": 30746,
-        "sha256": "428b5e03d36f155d5ffb8ad18803b6a1394035be1864cbc70537ddce5d52d345"
+        "chars": 31474,
+        "sha256": "8c15a42ab66bda1a3a7ff0bc6f07781253ceac24a62dae44386cbe1a6070816b"
       }
     },
     "tools": [
+      {
+        "description": "Book an appointment. This is the ONLY way to book one: saying it is booked does not book it. Call this as soon as the caller has said when they can come, whatever they said: one time, a window, or a part of the day. Pass `appointment_type` (for example \"clinic visit\", \"video consultation\", \"grooming\"), `day` in the caller's words (for example \"tomorrow\", \"Saturday\", \"12 December\") and `time` in the caller's words (for example \"6 PM\", \"10:30 AM\", \"between 6 and 9 PM\", \"morning\"). The tool checks the time. If it answers BOOKED, tell the caller the appointment is confirmed for that time. If it answers NOT BOOKED, nothing is booked: do what the answer says, and never tell the caller that anything is booked or confirmed.",
+        "name": "book_appointment",
+        "parameters": {
+          "properties": {
+            "appointment_type": {
+              "title": "Appointment Type",
+              "type": "string"
+            },
+            "day": {
+              "title": "Day",
+              "type": "string"
+            },
+            "time": {
+              "title": "Time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "appointment_type",
+            "day",
+            "time"
+          ],
+          "title": "BookAppointmentArgs",
+          "type": "object"
+        },
+        "type": "function"
+      },
       {
         "description": "You MUST call this tool to hang up and disconnect the call when the conversation is finished. Do NOT output a goodbye message in your text, just call this tool. The tool itself will say the final goodbye to the user and then disconnect.",
         "name": "end_call",
