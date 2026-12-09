@@ -46,6 +46,12 @@ AGENTS_MANAGED_EXTERNALLY = os.environ.get("AGENTS_MANAGED_EXTERNALLY", "").lowe
 # through a logged-in dashboard.
 SHARED_SECRET = os.environ.get("WEBCALL_SHARED_SECRET", "")
 
+# One worker that runs any agent (agent_worker.py) instead of one worker per
+# agent. Set to that worker's name ("meridian_agent") where a single process
+# serves both the inbound and the outbound agent, as on Vercel: each call then
+# names its agent, and for an outbound call its customer, in the dispatch.
+CONSOLE_AGENT_WORKER = os.environ.get("CONSOLE_AGENT_WORKER", "").strip()
+
 
 @app.middleware("http")
 async def require_shared_secret(request: Request, call_next):
@@ -162,8 +168,7 @@ async def token(agent: str | None = None):
     # Each console names the agent it wants (?agent=inbound|outbound). Without
     # that, fall back to whichever agent /api/agent/start last selected.
     wanted = agent if agent in ("inbound", "outbound") else agent_mode
-    dispatch_agent_name = "vetic_inbound" if wanted == "inbound" else "vetic_outbound"
-    room_config = RoomConfiguration(agents=[RoomAgentDispatch(agent_name=dispatch_agent_name)])
+    room_config = RoomConfiguration(agents=[agent_dispatch(wanted)])
     at = (
         api.AccessToken(os.environ["LIVEKIT_API_KEY"], os.environ["LIVEKIT_API_SECRET"])
         .with_identity("web-caller")
@@ -172,6 +177,22 @@ async def token(agent: str | None = None):
         .with_room_config(room_config)
     )
     return JSONResponse({"token": at.to_jwt(), "url": os.environ["LIVEKIT_URL"], "room": room})
+
+
+def agent_dispatch(wanted: str | None) -> RoomAgentDispatch:
+    """Which worker a new call asks for. Normally the fixed worker of that
+    agent. With CONSOLE_AGENT_WORKER, the shared worker, told which agent to
+    run and, for an outbound call, which customer the console has selected."""
+    agent_key = "vetic_inbound" if wanted == "inbound" else "vetic_outbound"
+    if not CONSOLE_AGENT_WORKER:
+        return RoomAgentDispatch(agent_name=agent_key)
+    metadata = {"agent": agent_key}
+    if agent_key == "vetic_outbound":
+        customer = (dotenv_values(ENV_PATH).get("TEST_CALL_IDENTIFIER")
+                    or os.environ.get("TEST_CALL_IDENTIFIER", "")).strip()
+        if customer:
+            metadata["customer"] = customer
+    return RoomAgentDispatch(agent_name=CONSOLE_AGENT_WORKER, metadata=json.dumps(metadata))
 
 
 # --- Agent Orchestration Endpoints ---

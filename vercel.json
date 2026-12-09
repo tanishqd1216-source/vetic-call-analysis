@@ -1,0 +1,16 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "",
+  "buildCommand": "",
+  "outputDirectory": "hosting/public",
+  "daemons": {
+    "agent": {
+      "root": "livekit_agent/",
+      "entrypoint": "Dockerfile",
+      "command": ["python", "agent_worker.py", "start"],
+      "instances": { "bom1": 1 },
+      "resources": { "requests": { "memory": "2Gi" } }
+    }
+  }
+}

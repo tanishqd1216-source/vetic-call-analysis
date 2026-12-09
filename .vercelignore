@@ -1,0 +1,18 @@
+# Only the voice agent and the hosting files go to Vercel.
+/*
+!/livekit_agent
+!/hosting
+!/vercel.json
+
+# Never upload local secrets, call logs or recordings.
+.env
+.env.*
+*.env
+livekit_agent/logs
+livekit_agent/recordings
+livekit_agent/archive
+livekit_agent/tests
+livekit_agent/dashboard_state*.json
+__pycache__
+*.pyc
+*.log
