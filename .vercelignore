@@ -3,7 +3,7 @@
 !/livekit_agent
 !/hosting
 !/vercel.json
-!/api
+!/main.py
 !/requirements.txt
 
 # Never upload local secrets, call logs or recordings.

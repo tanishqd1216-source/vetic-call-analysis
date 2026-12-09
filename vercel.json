@@ -1,16 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "framework": null,
-  "installCommand": "",
-  "buildCommand": "",
-  "outputDirectory": "hosting/public",
   "functions": {
-    "api/index.py": {
-      "includeFiles": "livekit_agent/{*.py,*.html,*.js,data/*}",
-      "maxDuration": 30
+    "main.py": {
+      "maxDuration": 30,
+      "excludeFiles": "livekit_agent/{knowledge_db,knowledge,tools,agents,tests,logs,recordings,archive}/**"
     }
   },
-  "rewrites": [{ "source": "/(.*)", "destination": "/api/index" }],
   "daemons": {
     "agent": {
       "root": "livekit_agent/",
