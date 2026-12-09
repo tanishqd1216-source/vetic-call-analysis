@@ -20,13 +20,12 @@ import sys
 
 from dotenv import load_dotenv, dotenv_values, set_key
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from livekit import api
 from livekit.protocol.agent_dispatch import RoomAgentDispatch
 from livekit.protocol.room import RoomConfiguration
 import runtime_paths
 import vetic_db
-import chromadb
 
 load_dotenv()
 app = FastAPI()
@@ -155,7 +154,7 @@ async def inbound():
 
 
 @app.get("/token")
-async def token(agent: str | None = None):
+async def token(agent: str | None = None, customer: str | None = None):
     """Mint a token for a brand-new room so each call gets a fresh agent session.
 
     agent_outbound.py and agent_inbound.py now register under distinct
@@ -168,7 +167,7 @@ async def token(agent: str | None = None):
     # Each console names the agent it wants (?agent=inbound|outbound). Without
     # that, fall back to whichever agent /api/agent/start last selected.
     wanted = agent if agent in ("inbound", "outbound") else agent_mode
-    room_config = RoomConfiguration(agents=[agent_dispatch(wanted)])
+    room_config = RoomConfiguration(agents=[agent_dispatch(wanted, customer)])
     at = (
         api.AccessToken(os.environ["LIVEKIT_API_KEY"], os.environ["LIVEKIT_API_SECRET"])
         .with_identity("web-caller")
@@ -179,17 +178,20 @@ async def token(agent: str | None = None):
     return JSONResponse({"token": at.to_jwt(), "url": os.environ["LIVEKIT_URL"], "room": room})
 
 
-def agent_dispatch(wanted: str | None) -> RoomAgentDispatch:
+def agent_dispatch(wanted: str | None, customer: str | None = None) -> RoomAgentDispatch:
     """Which worker a new call asks for. Normally the fixed worker of that
     agent. With CONSOLE_AGENT_WORKER, the shared worker, told which agent to
-    run and, for an outbound call, which customer the console has selected."""
+    run and, for an outbound call, which customer to call: the one the page
+    names (`customer`), else the one saved in the console's settings."""
     agent_key = "vetic_inbound" if wanted == "inbound" else "vetic_outbound"
     if not CONSOLE_AGENT_WORKER:
         return RoomAgentDispatch(agent_name=agent_key)
     metadata = {"agent": agent_key}
     if agent_key == "vetic_outbound":
-        customer = (dotenv_values(ENV_PATH).get("TEST_CALL_IDENTIFIER")
-                    or os.environ.get("TEST_CALL_IDENTIFIER", "")).strip()
+        # An id or a phone number: nothing else belongs in a job's metadata.
+        named = "".join(c for c in (customer or "") if c.isalnum() or c in "+-_")[:40]
+        customer = named or (dotenv_values(ENV_PATH).get("TEST_CALL_IDENTIFIER")
+                             or os.environ.get("TEST_CALL_IDENTIFIER", "")).strip()
         if customer:
             metadata["customer"] = customer
     return RoomAgentDispatch(agent_name=CONSOLE_AGENT_WORKER, metadata=json.dumps(metadata))
@@ -339,7 +341,10 @@ CONFIG_ALLOWED_KEYS = {
 async def get_config():
     # Read directly from .env file to get current state on disk
     config = dotenv_values(ENV_PATH)
-    return JSONResponse({k: v for k, v in config.items() if k in CONFIG_ALLOWED_KEYS})
+    # A setting the file does not hold is shown as the process has it. Where
+    # there is no settings file at all (a hosted console), that is every one.
+    shown = {k: config.get(k) or os.environ.get(k) for k in CONFIG_ALLOWED_KEYS}
+    return JSONResponse({k: v for k, v in shown.items() if v})
 
 @app.post("/api/config")
 async def update_config(request: Request):
@@ -389,6 +394,15 @@ async def get_outbound_state():
     """The same for the outbound agent's call: its stage, the complaint category
     and the resolution on offer, for the Call Progress panel on /outbound."""
     return _read_call_state(OUTBOUND_STATE_PATH)
+
+
+@app.get("/api/room_feed.js")
+async def room_feed_script():
+    """The pages' reader for what the agent sends through the call (room_feed.py).
+    Under /api/ so the dashboard, which forwards only that prefix and the
+    console's own pages, passes it on."""
+    with open(os.path.join(HERE, "room_feed.js"), encoding="utf-8") as f:
+        return Response(f.read(), media_type="text/javascript", headers=_NO_CACHE_HEADERS)
 
 
 # --- Advanced Data Endpoints ---
@@ -534,6 +548,10 @@ async def get_db_stats():
     """Fetch ChromaDB basic stats"""
     db_path = os.path.join(HERE, "knowledge_db")
     try:
+        # Imported here: the knowledge base is large, and a console that runs
+        # apart from the agents (a Vercel function) does not carry it.
+        import chromadb
+
         client = chromadb.PersistentClient(path=db_path)
         collection = client.get_collection("vetic_knowledge")
         docs = collection.get()

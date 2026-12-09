@@ -31,6 +31,7 @@ import os
 from livekit.agents import JobContext, RunContext, function_tool, get_job_context, inference
 from livekit.agents.voice import Agent, AgentSession
 
+import room_feed
 import runtime_paths
 from agent_definition import AgentDefinition
 from booking import BookingDesk
@@ -423,6 +424,13 @@ class ConfiguredAgent(Agent):
 
     def _write_dashboard_state(self) -> None:
         write_dashboard_state(self._dashboard_state, self._log, self.definition.direction)
+        # And through the call itself, for a calling page that shares no disk
+        # with this process (see room_feed.py).
+        try:
+            room = get_job_context().room
+        except Exception:  # not inside a call (a test, a script)
+            return
+        room_feed.publish(room, room_feed.STATE_ATTRIBUTE, self._dashboard_state, self._log)
 
     def mark_dashboard_ended(self, *, reason: str | None = None) -> None:
         """`reason` is why the call ended, as the dashboard's call record shows
@@ -694,6 +702,7 @@ async def run_call(ctx: JobContext, resolved, mcp_servers_task: "asyncio.Future 
     # specific call and its turns read in order via the Turn column.
     session.on("metrics_collected", make_metrics_handler(
         ctx.room.name, direction, latency_csv_for(definition), LATENCY_HEADER, log,
+        on_row=lambda row: room_feed.publish(ctx.room, room_feed.LATENCY_ATTRIBUTE, row, log),
     ))
 
     # Fallback for the one hangup path neither end_call nor the silence watcher

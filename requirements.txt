@@ -1,0 +1,6 @@
+# For the calling console as a Vercel function (api/index.py) only.
+# The voice agent's own, much longer list is livekit_agent/requirements.txt.
+fastapi>=0.110
+livekit-api>=1.0
+python-dotenv>=1.0
+pandas>=2.0

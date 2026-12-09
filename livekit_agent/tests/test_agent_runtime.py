@@ -1081,3 +1081,24 @@ def test_a_definition_that_still_lists_the_reporting_tool_keeps_the_old_way(effe
     agent.call_line("assistant", "Could you share what happened?")
     assert agent._dashboard_state["phase"] == "Introduction"
     assert not [e for e in effects if e[2] == "phase_change"]
+
+
+def test_the_call_state_also_goes_out_through_the_call(effects, tmp_path, monkeypatch):
+    """A calling page hosted apart from the agent cannot read the state file,
+    so each write is also set on the agent's participant in the room."""
+    sent = []
+    monkeypatch.setattr(agent_runtime.room_feed, "publish", lambda room, name, value, log: sent.append((room.name, name, dict(value))))
+    agent = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita", user_context=RECORD)
+    agent.mark_dashboard_ended(reason="caller_disconnected")
+    room, name, state = sent[-1]
+    assert (room, name) == (ROOM, "meridian.call_state")
+    assert state == outbound_state(tmp_path)  # the same thing the file holds
+    assert state["phase"] == "Ended" and state["reason"] == "caller_disconnected"
+
+
+def test_outside_a_call_the_state_is_only_written_to_the_file(tmp_path, monkeypatch):
+    sent = []
+    monkeypatch.setattr(agent_runtime.room_feed, "publish", lambda *a: sent.append(a))
+    agent = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita", user_context=RECORD)
+    agent.mark_dashboard_ended()
+    assert sent == [] and outbound_state(tmp_path)["phase"] == "Ended"

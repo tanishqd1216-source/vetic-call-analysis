@@ -371,6 +371,7 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/livekit-client@2/dist/livekit-client.umd.min.js"></script>
+<script src="/api/room_feed.js"></script>
 <script>
 const LK = LivekitClient;
 const PHASES = ["Introduction", "Listening", "Resolution Lookup", "Offering Resolution", "Wrapping Up", "Ended"];
@@ -413,6 +414,7 @@ startBtn.onclick = async () => {
     const { token, url } = await res.json();
 
     room = new LK.Room({ adaptiveStream: true, dynacast: true });
+    if (window.roomFeed) roomFeed.watch(room, LK);
 
     room.on(LK.RoomEvent.TrackSubscribed, (track) => {
       if (track.kind !== LK.Track.Kind.Audio) return;
@@ -509,6 +511,8 @@ async function pollState() {
     document.getElementById("status").querySelector("span:first-child").className = "dot-idle";
     return;
   }
+  // Nothing from the console: use what the agent sent through the call (room_feed.js).
+  if (!data.updated_at && window.roomFeed && roomFeed.state) data = roomFeed.state;
 
   const statusDot = document.getElementById("status").querySelector("span:first-child");
   const statusText = document.getElementById("status-text");
@@ -590,6 +594,11 @@ async function pollLatency() {
     data = await res.json();
   } catch (e) {
     return;
+  }
+  // A console that runs apart from the agent has no latency file: use what
+  // the agent sent through the call (room_feed.js).
+  if (data.error || !data.latest) {
+    data = (window.roomFeed && roomFeed.latency(40, 20)) || (data.rows_total === 0 ? {} : data);
   }
 
   const idleBanner = document.getElementById('lat-idle-banner');

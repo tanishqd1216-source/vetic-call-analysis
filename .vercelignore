@@ -3,6 +3,8 @@
 !/livekit_agent
 !/hosting
 !/vercel.json
+!/api
+!/requirements.txt
 
 # Never upload local secrets, call logs or recordings.
 .env

@@ -4,6 +4,13 @@
   "installCommand": "",
   "buildCommand": "",
   "outputDirectory": "hosting/public",
+  "functions": {
+    "api/index.py": {
+      "includeFiles": "livekit_agent/{*.py,*.html,*.js,data/*}",
+      "maxDuration": 30
+    }
+  },
+  "rewrites": [{ "source": "/(.*)", "destination": "/api/index" }],
   "daemons": {
     "agent": {
       "root": "livekit_agent/",

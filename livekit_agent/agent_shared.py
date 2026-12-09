@@ -92,7 +92,7 @@ def write_latency_row(row, csv_path: str, header=LATENCY_HEADER, log: logging.Lo
 
 
 def make_metrics_handler(call_id: str, call_type: str, csv_path: str, header=LATENCY_HEADER,
-                         log: logging.Logger | None = None):
+                         log: logging.Logger | None = None, on_row=None):
     """Returns a metrics_collected handler scoped to ONE call (call_id = the LiveKit
     room name). Each call gets its own turn-state dict and turn counter, so:
       - concurrent/successive calls can never mix turn state, even if this worker
@@ -101,6 +101,8 @@ def make_metrics_handler(call_id: str, call_type: str, csv_path: str, header=LAT
         phone call can be grouped and read in order via the Turn column
 
     call_type is the direction reported to the dashboard ("inbound" / "outbound").
+    on_row, if given, is called with each turn's row as a dictionary
+    (room_feed.latency_row), after it is written to the file.
     """
     from livekit.agents import metrics
 
@@ -150,6 +152,14 @@ def make_metrics_handler(call_id: str, call_type: str, csv_path: str, header=LAT
                     input_tokens, output_tokens,
                 ], csv_path, header, log)
                 log.info("Successfully called _write_latency_row.")
+                if on_row is not None:
+                    import room_feed
+
+                    on_row(room_feed.latency_row(
+                        timestamp=datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), call_id=call_id,
+                        turn=turn_no, speech_id=sid, eou=eou, transcription=tr, llm=llm, tts=tts,
+                        input_tokens=input_tokens, output_tokens=output_tokens,
+                    ))
                 fire_event(call_id, call_type, "turn", {
                     "turn": turn_no,
                     "speechId": sid,
