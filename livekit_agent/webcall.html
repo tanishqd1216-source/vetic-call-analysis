@@ -1268,6 +1268,7 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/livekit-client@2/dist/livekit-client.umd.min.js"></script>
+  <script src="/api/room_feed.js"></script>
   <script>
     const LK = window.LivekitClient;
     let room = null;
@@ -1770,10 +1771,14 @@
       recChunks = []; recStopped = false; recTs = nowStamp();
 
       try {
-        const res = await fetch("/token?agent=outbound");
+        // The customer is sent with the call: a hosted console keeps no settings between requests.
+        const customerInput = document.getElementById("config_TEST_CALL_IDENTIFIER");
+        const customer = customerInput ? customerInput.value.trim() : "";
+        const res = await fetch("/token?agent=outbound" + (customer ? "&customer=" + encodeURIComponent(customer) : ""));
         const { token, url } = await res.json();
 
         room = new LK.Room({ adaptiveStream: true, dynacast: true });
+        if (window.roomFeed) roomFeed.watch(room, LK);
 
         room.on(LK.RoomEvent.ActiveSpeakersChanged, (speakers) => {
           const isAgentSpeaking = speakers.some(p => p.identity !== "web-caller");
@@ -1943,6 +1948,11 @@
       } catch (e) {
         return;
       }
+      // A console that runs apart from the agent has no latency file: use what
+      // the agent sent through the call (room_feed.js).
+      if (data.error || !data.latest) {
+        data = (window.roomFeed && roomFeed.latency(40, 20)) || (data.rows_total === 0 ? {} : data);
+      }
 
       const idleBanner = document.getElementById('lat-idle-banner');
       const liveContent = document.getElementById('lat-live-content');
@@ -2094,6 +2104,8 @@
       } catch (e) {
         return;
       }
+      // Nothing from the console: use what the agent sent through the call.
+      if (!data.updated_at && window.roomFeed && roomFeed.state) data = roomFeed.state;
       const seen = Boolean(data.updated_at);
       document.getElementById('progress-idle').style.display = seen ? 'none' : 'block';
       document.getElementById('progress-live').style.display = seen ? 'block' : 'none';

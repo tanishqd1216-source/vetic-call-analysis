@@ -1,0 +1,19 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "fastapi",
+  "functions": {
+    "main.py": {
+      "maxDuration": 30,
+      "excludeFiles": "livekit_agent/{knowledge_db,knowledge,tools,agents,tests,logs,recordings,archive}/**"
+    }
+  },
+  "daemons": {
+    "agent": {
+      "root": "livekit_agent/",
+      "entrypoint": "Dockerfile",
+      "command": ["python", "agent_worker.py", "start"],
+      "instances": { "bom1": 1 },
+      "resources": { "requests": { "memory": "2Gi" } }
+    }
+  }
+}
