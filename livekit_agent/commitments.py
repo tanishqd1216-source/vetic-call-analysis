@@ -67,7 +67,8 @@ _FOLLOW_UP = re.compile(
 )
 # "Your appointment has been confirmed for 6 PM tomorrow."
 _SAYS_BOOKED = re.compile(
-    r"\b(appointment|consultation|visit|session|slot)\b[^.?!]{0,40}?\b(?:has been|is|is now)\s+"
+    r"\b((?:(?:clinic|online|video|grooming|opd|follow-up|vet) )?"
+    r"(?:appointment|consultation|visit|session|slot))\b[^.?!]{0,40}?\b(?:has been|is|is now)\s+"
     r"(?:successfully )?(confirmed|booked|added|scheduled)\b"
 )
 # The sentence offers or asks; it does not promise.

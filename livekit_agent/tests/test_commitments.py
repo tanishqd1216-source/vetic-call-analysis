@@ -130,6 +130,9 @@ def test_an_appointment_said_to_be_booked_without_the_tool_is_still_written_down
     made = log().agent_spoke("Your clinic appointment has been confirmed for 10 AM tomorrow.")
     assert len(made) == 1
     assert (made[0].kind, made[0].source, made[0].assignee) == ("appointment", "speech", "clinic")
+    assert made[0].what == "clinic appointment"
+    assert log().agent_spoke("Your online appointment has been added.")[0].what == "online appointment"
+    assert log().agent_spoke("Your appointment has been confirmed for 6 PM tomorrow.")[0].what == "appointment"
     assert made[0].due_at == "2026-12-12T10:00+05:30" and made[0].due_text == "10 AM tomorrow"
     assert made[0].said == "Your clinic appointment has been confirmed for 10 AM tomorrow."
 
