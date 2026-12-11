@@ -36,6 +36,7 @@ import runtime_paths
 from agent_definition import AgentDefinition
 from booking import BookingDesk
 from call_stage import NOTED, StageReports, StageTracker, needs_reply, told_to_wait
+from commitments import CommitmentLog
 from stage_category import CategoryFinder
 
 try:  # livekit-agents 1.9; without it a stage report is answered the old way
@@ -318,6 +319,9 @@ class ConfiguredAgent(Agent):
         # end_call so a call does not end with a booking half done.
         self.booking = BookingDesk()
         self._heard_agent_lines: set[str] = set()  # ids of the agent's lines the booking desk has heard
+        # What the agent promises on this call (see commitments.py): each promise
+        # is sent to the dashboard, which keeps it until someone has done it.
+        self.commitments = CommitmentLog()
 
         self._dashboard_state: dict | None = None
         # The call's stage is worked out in code (call_stage.StageTracker) and its
@@ -377,9 +381,17 @@ class ConfiguredAgent(Agent):
         self.booking.caller_spoke(getattr(new_message, "text_content", None) or "")
 
     def call_line(self, role: str, text: str) -> None:
-        """A line said on the call, as the session records it. Moves the stage
-        on, and gives customer lines to the category finder."""
-        if not self._stages_in_code or not text:
+        """A line said on the call, as the session records it. Notes what the
+        agent promises in it; and for an agent that tracks its stage, moves the
+        stage on and gives customer lines to the category finder."""
+        if not text:
+            return
+        try:
+            heard = self.commitments.agent_spoke if role == "assistant" else self.commitments.caller_spoke
+            self.record_commitments(heard(text))
+        except Exception as e:  # never in the way of the call
+            self._log.warning("could not note a promise: %s", e)
+        if not self._stages_in_code:
             return
         if role == "assistant":
             if self.stages.agent_said(text):
@@ -389,6 +401,25 @@ class ConfiguredAgent(Agent):
             # outbound customer only once the agent has asked about it.
             look = self.definition.direction == "inbound" or self.stages.phase != "Introduction"
             self.category_finder.heard(text, look=look)
+
+    def record_commitments(self, found: list) -> None:
+        """Send promises made on this call to the dashboard, one event each."""
+        for commitment in found:
+            self._log.info(
+                "promise: %s, %s, due %s (%s)", commitment.kind, commitment.what,
+                commitment.due_at or "not said", commitment.source,
+            )
+            try:
+                fire_event(get_job_context().room.name, self.definition.direction, "commitment", commitment.payload())
+            except Exception as e:
+                self._log.warning("could not report a promise: %s", e)
+
+    def ended_payload(self, payload: dict) -> dict:
+        """What call_ended carries: `payload`, and every promise made so far.
+        Each promise was already sent when it was made; an event can be lost,
+        and this is the dashboard's second chance to hear of it."""
+        made = [commitment.payload() for commitment in self.commitments.all]
+        return {**payload, "commitments": made} if made else payload
 
     def _category_found(self, category: str) -> None:
         self._log.info("call category: %s", category)
@@ -448,7 +479,7 @@ class ConfiguredAgent(Agent):
         state, before the goodbye is spoken."""
         self.mark_dashboard_ended()
         self.call_ended_reported = True
-        fire_event(room_name, self.definition.direction, "call_ended", self._dashboard_state)
+        fire_event(room_name, self.definition.direction, "call_ended", self.ended_payload(self._dashboard_state))
 
     async def _lookup_and_apply(self, mobile_number: str, no_match_note: str = "") -> str:
         """Shared lookup logic for lookup_customer and use_caller_id: fetch the record,
@@ -602,6 +633,8 @@ class ConfiguredAgent(Agent):
         async def book_appointment(appointment_type: str, day: str, time: str) -> str:
             """Book an appointment. This is the ONLY way to book one: saying it is booked does not book it. Call this as soon as the caller has said when they can come, whatever they said: one time, a window, or a part of the day. Pass `appointment_type` (for example "clinic visit", "video consultation", "grooming"), `day` in the caller's words (for example "tomorrow", "Saturday", "12 December") and `time` in the caller's words (for example "6 PM", "10:30 AM", "between 6 and 9 PM", "morning"). The tool checks the time. If it answers BOOKED, tell the caller the appointment is confirmed for that time. If it answers NOT BOOKED, nothing is booked: do what the answer says, and never tell the caller that anything is booked or confirmed."""
             booked, answer = self.booking.request(appointment_type, day, time)
+            if booked:
+                self.record_commitments(self.commitments.booked(self.booking.appointment_type, self.booking.booked))
             if booked and self._stages_in_code and self.stages.booked():
                 self._publish_stage()
             log.info(
@@ -640,10 +673,10 @@ class ConfiguredAgent(Agent):
                 log.info("deleted room %s to end the call for the caller", room_name)
                 if not self.definition.ops_dashboard:
                     self.call_ended_reported = True
-                    fire_event(room_name, direction, "call_ended", {
+                    fire_event(room_name, direction, "call_ended", self.ended_payload({
                         "owner": self._owner_name,
                         "reason": "silence_timeout" if self.silence_end else "normal",
-                    })
+                    }))
             except Exception as e:
                 log.warning("delete_room failed: %s", e)
 
@@ -719,12 +752,12 @@ async def run_call(ctx: JobContext, resolved, mcp_servers_task: "asyncio.Future 
             # Written to the state file too, so the calling page stops showing
             # the call as in progress when the caller is the one who hangs up.
             agent.mark_dashboard_ended(reason="caller_disconnected")
-            fire_event(ctx.room.name, direction, "call_ended", agent._dashboard_state)
+            fire_event(ctx.room.name, direction, "call_ended", agent.ended_payload(agent._dashboard_state))
         else:
-            fire_event(ctx.room.name, direction, "call_ended", {
+            fire_event(ctx.room.name, direction, "call_ended", agent.ended_payload({
                 "owner": name,
                 "reason": "caller_disconnected",
-            })
+            }))
 
     ctx.add_shutdown_callback(_report_call_ended_fallback)
 
@@ -849,10 +882,10 @@ async def run_call(ctx: JobContext, resolved, mcp_servers_task: "asyncio.Future 
                                 await delete_livekit_room(ctx.room.name)
                                 if not definition.ops_dashboard:
                                     agent.call_ended_reported = True
-                                    fire_event(ctx.room.name, direction, "call_ended", {
+                                    fire_event(ctx.room.name, direction, "call_ended", agent.ended_payload({
                                         "owner": name,
                                         "reason": "silence_timeout",
-                                    })
+                                    }))
                                 break
                             except Exception as e:
                                 log.warning(f"Failed to end call on timeout: {e}")

@@ -553,12 +553,13 @@ def test_an_outbound_call_books_only_a_time_the_customer_agreed_to(effects):
     answer = book(agent, appointment_type="grooming", day="tomorrow", time="10 AM")
     assert answer.startswith("BOOKED: grooming, 10 AM tomorrow.")
     assert asyncio.run(tool(agent, "end_call")(ctx)).startswith("NOT ENDED:")  # not yet told
-    assert effects == []
+    # Nothing said and the room still open; the booking itself is reported as a promise.
+    assert [e[:3] for e in effects] == [("event", "outbound", "commitment")]
 
     caller_speaks(agent)  # heard the confirmation, "that's all"
     assert asyncio.run(tool(agent, "end_call")(ctx)) is None
-    assert [e[0] for e in effects] == ["event", "say", "playout_done", "delete_room"]
-    assert effects[0][1:3] == ("outbound", "call_ended") and effects[0][3]["reason"] == "normal"
+    assert [e[0] for e in effects] == ["event", "event", "say", "playout_done", "delete_room"]
+    assert effects[1][1:3] == ("outbound", "call_ended") and effects[1][3]["reason"] == "normal"
 
 
 def test_a_specific_time_is_booked():
@@ -592,11 +593,11 @@ def test_the_call_does_not_end_with_a_booking_half_done(effects):
     book(agent, appointment_type="clinic visit", day="tomorrow", time="6 PM")
     answer = asyncio.run(tool(agent, "end_call")(ctx))
     assert answer.startswith("NOT ENDED:") and "6 PM tomorrow" in answer  # booked, but the caller was not told
-    assert effects == []
+    assert [e[:3] for e in effects] == [("event", "inbound", "commitment")]  # the booking, and nothing else
 
     caller_speaks(agent)  # they heard the confirmation and the closing question, and answered
     assert asyncio.run(tool(agent, "end_call")(ctx)) is None
-    assert [e[0] for e in effects] == ["event", "say", "playout_done", "delete_room"]
+    assert [e[0] for e in effects] == ["event", "event", "say", "playout_done", "delete_room"]
 
 
 def test_the_booking_desk_hears_the_call_and_refuses_a_time_the_caller_never_agreed_to():
@@ -625,6 +626,75 @@ def test_the_booking_desk_hears_the_call_and_refuses_a_time_the_caller_never_agr
     caller_says(agent, history, "Yes, sure.")
     answer = book(agent, appointment_type="grooming", day="tomorrow", time="6 PM")
     assert answer.startswith("BOOKED: grooming, 6 PM tomorrow.")
+
+
+# ── Promises made on the call ─────────────────────────────────────────────────
+
+def promises(effects):
+    return [e[3] for e in effects if e[2] == "commitment"]
+
+
+def test_a_booking_reaches_the_dashboard_as_a_promise_and_again_when_the_call_ends(effects):
+    agent = agent_runtime.ConfiguredAgent(INBOUND, "prompt", "hello")
+    book(agent, appointment_type="clinic visit", day="tomorrow", time="6 PM")
+    made = promises(effects)
+    assert len(made) == 1
+    assert (made[0]["kind"], made[0]["what"], made[0]["source"]) == ("appointment", "clinic visit", "tool")
+    assert made[0]["dueText"] == "6 PM tomorrow" and made[0]["dueAt"].endswith("T18:00+05:30")
+
+    # The agent then tells the caller, which is not a second promise.
+    agent.call_line("assistant", "Your appointment has been confirmed for 6 PM tomorrow.")
+    assert len(promises(effects)) == 1
+
+    caller_speaks(agent)
+    end_call(agent, effects)
+    ended = next(e[3] for e in effects if e[2] == "call_ended")
+    assert ended["commitments"] == made and ended["phase"] == "Ended"
+
+
+def test_a_callback_the_agent_promises_aloud_is_reported_on_any_agent(effects):
+    """An agent that does not track its stage hears its promises all the same."""
+    agent = agent_runtime.ConfiguredAgent(PLAIN, "prompt", "hello", "Kavita")
+    agent.call_line("user", "I have to go, call me later.")
+    agent.call_line("assistant", "I understand. Just to confirm, I will call you back at 6 PM.")
+    made = promises(effects)
+    assert [(p["kind"], p["assignee"], p["dueText"]) for p in made] == [("callback", "agent", "6 PM")]
+
+    end_call(agent, effects)
+    assert effects[-1][2] == "call_ended"
+    assert effects[-1][3] == {"owner": "Kavita", "reason": "normal", "commitments": made}
+
+
+def test_an_offer_is_reported_only_once_the_caller_has_agreed(effects):
+    agent = agent_runtime.ConfiguredAgent(INBOUND, "prompt", "hello")
+    offer = "I will escalate this to the clinic team for you. Is that what you would like me to do?"
+    agent.call_line("assistant", offer)
+    agent.call_line("user", "No, that's not what I was looking for.")
+    assert promises(effects) == []
+
+    agent.call_line("assistant", offer)
+    agent.call_line("user", "Yes, please.")
+    assert [(p["kind"], p["assignee"]) for p in promises(effects)] == [("follow_up", "clinic team")]
+
+
+def test_a_call_with_no_promise_ends_as_it_always_did(effects):
+    agent = agent_runtime.ConfiguredAgent(PLAIN, "prompt", "hello", "Kavita")
+    agent.call_line("assistant", "How is Bruno doing today?")
+    agent.call_line("user", "He is fine.")
+    end_call(agent, effects)
+    assert effects[-1] == ("event", "outbound", "call_ended", {"owner": "Kavita", "reason": "normal"})
+
+
+def test_a_promise_that_cannot_be_reported_does_not_disturb_the_call(effects, monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError("dashboard unreachable")
+
+    monkeypatch.setattr(agent_runtime, "fire_event", broken)
+    agent = agent_runtime.ConfiguredAgent(INBOUND, "prompt", "hello")
+    answer = book(agent, appointment_type="clinic visit", day="tomorrow", time="6 PM")
+    assert answer.startswith("BOOKED:")
+    agent.call_line("assistant", "I will call you back at 6 PM.")
+    assert len(agent.commitments.all) == 2  # still known, and sent again with call_ended
 
 
 # ── Identity lookup ───────────────────────────────────────────────────────────
