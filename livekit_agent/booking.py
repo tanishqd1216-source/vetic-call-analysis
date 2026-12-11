@@ -261,6 +261,21 @@ def _same_time(said: tuple[int, int, str], wanted: tuple[int, int, str]) -> bool
     return said[:2] == wanted[:2] and said[2] in ("", wanted[2])
 
 
+def one_time_said(text: str) -> tuple[int, int, str] | None:
+    """The single clock time a piece of speech names, or None when it names
+    none, several ("between 6 AM and 9 PM") or a loose one ("around 6 PM")."""
+    words = _clean(text)
+    times = times_said(words)
+    return times[0] if len(times) == 1 and not _LOOSE_IN_SPEECH.search(words) else None
+
+
+def day_said(text: str) -> str:
+    """The one day named in a piece of speech, as Slot.day holds it
+    ("tomorrow", "Saturday", "12 December"), or "" when none or several are."""
+    read = _read_day(_clean(text))
+    return read[0] if read else ""
+
+
 def check_slot(day: str, time: str) -> Check:
     """Is this one specific time on one specific day?"""
     day_text, time_text = _clean(day), _clean(time)
