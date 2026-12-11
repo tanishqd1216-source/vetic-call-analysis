@@ -1172,3 +1172,99 @@ def test_outside_a_call_the_state_is_only_written_to_the_file(tmp_path, monkeypa
     agent = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita", user_context=RECORD)
     agent.mark_dashboard_ended()
     assert sent == [] and outbound_state(tmp_path)["phase"] == "Ended"
+
+
+# ── The knowledge base: loaded before the call, searched off the event loop ───
+# Call web-call-fccb4f1f (2026-12-12): the first search of the call loaded the
+# embedding model on the event loop and froze the call for 2 s.
+
+REAL_OPEN_KNOWLEDGE = agent_runtime.open_knowledge_collection
+
+
+class FakeCollection:
+    def __init__(self, name):
+        self.name = name
+        self.queries = []
+
+    def query(self, query_texts, n_results):
+        self.queries.append(query_texts)
+        return {"documents": [[f"{self.name} says hello"]]}
+
+
+def fake_chromadb(monkeypatch, names, failing=()):
+    opened = []
+
+    class Client:
+        def __init__(self, path):
+            assert path == agent_runtime.KNOWLEDGE_DB_PATH
+
+        def list_collections(self):
+            return [types.SimpleNamespace(name=n) for n in names]
+
+        def get_collection(self, name):
+            opened.append(name)
+            if name in failing:
+                raise ValueError(f"no collection {name}")
+            return FakeCollection(name)
+
+    monkeypatch.setitem(sys.modules, "chromadb", types.SimpleNamespace(PersistentClient=Client))
+    monkeypatch.setattr(agent_runtime, "open_knowledge_collection", REAL_OPEN_KNOWLEDGE)
+    monkeypatch.setattr(agent_runtime, "_knowledge", {})
+    return opened
+
+
+def test_a_knowledge_collection_is_opened_once_per_process(monkeypatch):
+    opened = fake_chromadb(monkeypatch, ["vetic_knowledge"])
+    first = agent_runtime.open_knowledge_collection("vetic_knowledge", agent_runtime.logging.getLogger("t"))
+    again = agent_runtime.open_knowledge_collection("vetic_knowledge", agent_runtime.logging.getLogger("t"))
+    assert again is first and opened == ["vetic_knowledge"]
+
+
+def test_a_collection_that_failed_to_open_is_tried_again(monkeypatch):
+    opened = fake_chromadb(monkeypatch, [], failing=("vetic_knowledge",))
+    log = agent_runtime.logging.getLogger("t")
+    assert agent_runtime.open_knowledge_collection("vetic_knowledge", log) == (None, None)
+    assert agent_runtime.open_knowledge_collection("vetic_knowledge", log) == (None, None)
+    assert opened == ["vetic_knowledge", "vetic_knowledge"]
+
+
+def test_prewarm_searches_every_collection_once_and_the_call_reuses_them(monkeypatch):
+    opened = fake_chromadb(monkeypatch, ["vetic_knowledge", "vetic_faq"])
+    agent_runtime.prewarm(None)
+    assert opened == ["vetic_knowledge", "vetic_faq"]
+    warmed = agent_runtime._knowledge["vetic_knowledge"][1]
+    assert len(warmed.queries) == 1
+
+    agent = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita")
+    assert agent._db_collection is warmed and opened == ["vetic_knowledge", "vetic_faq"]
+
+
+def test_prewarm_goes_on_without_a_knowledge_base(monkeypatch):
+    fake_chromadb(monkeypatch, ["vetic_knowledge", "broken"], failing=("broken",))
+    assert agent_runtime.warm_knowledge(agent_runtime.logging.getLogger("t")) == ["vetic_knowledge"]
+
+
+def test_a_knowledge_search_runs_off_the_event_loop(monkeypatch):
+    import threading
+
+    threads = []
+
+    def search(collection, query, log):
+        threads.append(threading.get_ident())
+        return f"found {query}"
+
+    monkeypatch.setattr(agent_runtime, "search_knowledge_base_impl", search)
+    agent = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita")
+    result = asyncio.run(tool(agent, "search_knowledge_base")(query="grooming price"))
+    assert result == "found grooming price"
+    assert threads and threads[0] != threading.get_ident()
+
+
+def test_every_worker_keeps_one_prewarmed_process(monkeypatch):
+    monkeypatch.delenv("AGENT_IDLE_PROCESSES", raising=False)
+    options = agent_runtime.worker_options(agent_outbound.entrypoint, "vetic_outbound")
+    assert options.agent_name == "vetic_outbound" and options.entrypoint_fnc is agent_outbound.entrypoint
+    assert options.prewarm_fnc is agent_runtime.prewarm
+    assert options.num_idle_processes == 1 and options.initialize_process_timeout == 60.0
+    monkeypatch.setenv("AGENT_IDLE_PROCESSES", "0")
+    assert agent_runtime.worker_options(agent_outbound.entrypoint, "vetic_outbound").num_idle_processes == 0

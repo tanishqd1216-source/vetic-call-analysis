@@ -27,8 +27,9 @@ import datetime
 import json
 import logging
 import os
+import time
 
-from livekit.agents import JobContext, RunContext, function_tool, get_job_context, inference
+from livekit.agents import JobContext, RunContext, WorkerOptions, function_tool, get_job_context, inference
 from livekit.agents.voice import Agent, AgentSession
 
 import room_feed
@@ -198,18 +199,82 @@ def write_dashboard_state(state: dict, log: logging.Logger, direction: str = "in
         log.warning("failed to write dashboard state: %s", e)
 
 
+KNOWLEDGE_DB_PATH = os.path.join(os.path.dirname(__file__), "knowledge_db")
+
+# Collections already opened in this process, by name. Opening ChromaDB and the
+# first search of a collection (which loads its embedding model) cost about 2.5 s
+# and 2 s on the agent's PC, and both used to happen on the agent's event loop
+# during a call: the caller heard 8.6 s of silence on call web-call-fccb4f1f
+# (2026-12-12), 2 s of it the event loop frozen loading the model. prewarm()
+# now pays that in the job process before the call; the call reuses the result.
+_knowledge: dict[str, tuple] = {}
+
+
 def open_knowledge_collection(name: str, log: logging.Logger):
     """The ChromaDB collection behind search_knowledge_base. Every agent shares
-    the knowledge_db directory next to this file, read-only."""
-    db_path = os.path.join(os.path.dirname(__file__), "knowledge_db")
+    the knowledge_db directory next to this file, read-only. A collection is
+    opened once per process; a failed open is tried again on the next call."""
+    if name in _knowledge:
+        return _knowledge[name]
     try:
         import chromadb
 
-        client = chromadb.PersistentClient(path=db_path)
-        return client, client.get_collection(name)
+        client = chromadb.PersistentClient(path=KNOWLEDGE_DB_PATH)
+        opened = (client, client.get_collection(name))
     except Exception as e:
         log.warning(f"Failed to connect to ChromaDB: {e}")
         return None, None
+    _knowledge[name] = opened
+    return opened
+
+
+def warm_knowledge(log: logging.Logger) -> list[str]:
+    """Open every knowledge collection and search each once, so ChromaDB and
+    the embedding model are loaded before a call needs them. Returns the names
+    of the collections that are ready."""
+    try:
+        import chromadb
+
+        listed = chromadb.PersistentClient(path=KNOWLEDGE_DB_PATH).list_collections()
+    except Exception as e:
+        log.warning("knowledge base not prewarmed: %s", e)
+        return []
+    ready = []
+    for entry in listed:
+        name = entry if isinstance(entry, str) else entry.name
+        _, collection = open_knowledge_collection(name, log)
+        if collection is None:
+            continue
+        try:
+            collection.query(query_texts=["opening hours"], n_results=1)
+        except Exception as e:
+            log.warning("knowledge collection %s not prewarmed: %s", name, e)
+            continue
+        ready.append(name)
+    return ready
+
+
+def prewarm(proc) -> None:
+    """LiveKit's prewarm_fnc: runs in each job process before it takes a call."""
+    log = logging.getLogger("vetic-agent")
+    started = time.perf_counter()
+    ready = warm_knowledge(log)
+    log.info("knowledge base prewarmed (%s) in %.1fs", ", ".join(ready) or "nothing", time.perf_counter() - started)
+
+
+def worker_options(entrypoint, agent_name: str) -> WorkerOptions:
+    """The WorkerOptions every agent process starts with. One job process is
+    kept ready and prewarmed (dev mode keeps none by default, so every call used
+    to start a fresh process and load the knowledge base mid-call); change it
+    with AGENT_IDLE_PROCESSES. Prewarming takes a few seconds, hence the longer
+    initialise timeout (LiveKit's default is 10 s)."""
+    return WorkerOptions(
+        entrypoint_fnc=entrypoint,
+        agent_name=agent_name,
+        prewarm_fnc=prewarm,
+        num_idle_processes=int(os.getenv("AGENT_IDLE_PROCESSES", "1")),
+        initialize_process_timeout=60.0,
+    )
 
 
 # ── Session settings ──────────────────────────────────────────────────────────
@@ -622,7 +687,9 @@ class ConfiguredAgent(Agent):
         @function_tool
         async def search_knowledge_base(query: str) -> str:
             """Search the company knowledge base for policies, pricing, and services (e.g. grooming, OPD, vaccinations). Call this BEFORE saying you don't know the answer."""
-            return search_knowledge_base_impl(self._db_collection, query, log)
+            # In a thread: a search embeds the query, which is CPU work, and the
+            # event loop carries the call's audio and turn-taking meanwhile.
+            return await asyncio.to_thread(search_knowledge_base_impl, self._db_collection, query, log)
 
         return search_knowledge_base
 
