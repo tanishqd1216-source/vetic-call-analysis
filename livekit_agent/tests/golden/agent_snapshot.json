@@ -1,13 +1,13 @@
 {
   "inbound": {
-    "agent_instructions_sha256": "de81fc70975f7ebc09a4a2324daa4676170d51e160dc3c61dbfac33263924db1",
+    "agent_instructions_sha256": "9293804439042617cc4289eacbfb6e854cedd78b136ce200ac8263982c703c9a",
     "base_rules": {
-      "chars": 9557,
-      "sha256": "684e42df832e4a20b363f377afdddf954cea755cc8a810828e8aad889ba6b6d5"
+      "chars": 10135,
+      "sha256": "070c53ad59d94d7bf74eecb5a5a1742bb8b3c3864aae0f7c9d37f94d86ef9b71"
     },
     "call_flow": {
-      "chars": 26731,
-      "sha256": "9dca4053b975b72c9393a7edc0374cb7c13a3a66fd0741c1b3c8d5ba4ccc1356"
+      "chars": 27623,
+      "sha256": "ad421dfd69087fcb223bcb616a87d6b2a6e1237e6caed9789cf343930216b320"
     },
     "components": {
       "llm": {
@@ -44,20 +44,20 @@
     },
     "prompts": {
       "call_start": {
-        "chars": 36290,
-        "sha256": "b6ff999d57f0ad71655870dacc28659a1d92d166c97cfd337e1f0c9599c3edc1"
+        "chars": 37760,
+        "sha256": "8a7b5c51a63ca60160c5ac27277a265893017c8b8d9a10554154792eaac682b7"
       },
       "identified": {
-        "chars": 36750,
-        "sha256": "de81fc70975f7ebc09a4a2324daa4676170d51e160dc3c61dbfac33263924db1"
+        "chars": 38220,
+        "sha256": "9293804439042617cc4289eacbfb6e854cedd78b136ce200ac8263982c703c9a"
       },
       "name_without_record": {
-        "chars": 36414,
-        "sha256": "bee948dd119ac2adf825ab73b71dcc4a27e89e9ccfb8f1fa278c1dee5b287047"
+        "chars": 37884,
+        "sha256": "0a46c89bfcc8b88ca9208fa8ae3cc453df22581b8415abdf1e2566259e9f69d7"
       },
       "record_without_name": {
-        "chars": 36626,
-        "sha256": "7863c1b1227eb70844f6ccd406f7bcbbb4349d3d43d3a67195e49eb70f356b1f"
+        "chars": 38096,
+        "sha256": "6298b9b2a36bd0534e3e85f94d8b3bb0b74e285bfbde23300b70ea7ecdbd561c"
       }
     },
     "tools": [
@@ -90,10 +90,16 @@
         "type": "function"
       },
       {
-        "description": "You MUST call this tool to hang up and disconnect the call when the conversation is finished. Do NOT output a goodbye message in your text, just call this tool. The tool itself will say the final goodbye to the user and then disconnect.",
+        "description": "You MUST call this tool to hang up and disconnect the call when the conversation is finished. Do NOT output a goodbye message in your text, just call this tool. The tool itself will say the final goodbye to the user and then disconnect. Set abusive to true ONLY when ending the call under the ABUSIVE CALLER RULE.",
         "name": "end_call",
         "parameters": {
-          "properties": {},
+          "properties": {
+            "abusive": {
+              "default": false,
+              "title": "Abusive",
+              "type": "boolean"
+            }
+          },
           "title": "EndCallArgs",
           "type": "object"
         },
@@ -148,14 +154,14 @@
     ]
   },
   "outbound": {
-    "agent_instructions_sha256": "8076f4273fc3f9b647339821c3f2ce85ce0523dfd6ef19eaa6ff67a4e50b1244",
+    "agent_instructions_sha256": "41ea272ff2cfcbb59560d4a81ca08a679f8d9cb5d7f19f167dbe4aee320a606a",
     "base_rules": {
-      "chars": 7192,
-      "sha256": "33f820e0814fc06a80482f332707954581bcff7688b70011568475d33748deb1"
+      "chars": 7770,
+      "sha256": "68d2c31e9b35c00c84af9a7b292cd303d0e13ac8b57ab1729e3480d0a18864a3"
     },
     "call_flow": {
-      "chars": 24040,
-      "sha256": "0df4d03dd60728f5f8f8a23abcab1cdc81bdbf7a290b11cbb0b7bff362ac19a8"
+      "chars": 24932,
+      "sha256": "9868b375e115725a319406596965185216deeac74a66c1ec934d807ee44a8b8b"
     },
     "components": {
       "llm": {
@@ -192,28 +198,28 @@
     },
     "prompts": {
       "grooming": {
-        "chars": 31565,
-        "sha256": "8076f4273fc3f9b647339821c3f2ce85ce0523dfd6ef19eaa6ff67a4e50b1244"
+        "chars": 33035,
+        "sha256": "41ea272ff2cfcbb59560d4a81ca08a679f8d9cb5d7f19f167dbe4aee320a606a"
       },
       "no_fields": {
-        "chars": 31417,
-        "sha256": "53645a1de6fdd52d5cb1ab8d5a71a05f1b61d38ccff638dd60c64d30000ede44"
+        "chars": 32887,
+        "sha256": "16e477fb221b8d433660003be1a1ba30db21dfd81b611d3fa5dbe22e120e4802"
       },
       "no_record": {
-        "chars": 31238,
-        "sha256": "ef9e739dbea4439f8b0dfb406900805af8ae43bb670fe1a537e70fb602157282"
+        "chars": 32708,
+        "sha256": "49b95a212e72d75060e485475a3a48121f2fb0537fe84305225b3550c9edcff2"
       },
       "opd": {
-        "chars": 31496,
-        "sha256": "08c7267819f0521bdfde8915bb9963e05eab08d3857dcaa46ca46a26d500cf09"
+        "chars": 32966,
+        "sha256": "4a7f908a329928bd3b6c3d973b3de059befbffca92b0c6e41a74a547cdd78e9a"
       },
       "other_service": {
-        "chars": 31476,
-        "sha256": "7f6ce4d8a1bfdd26bfc42aed0f161a5d28b7006d6f98ed7f86e7569955798f7d"
+        "chars": 32946,
+        "sha256": "40969d99abceab707052d4a003319ea2489ca5335d27e2d9859981388ec1fa5c"
       },
       "pet_name_nan": {
-        "chars": 31474,
-        "sha256": "8c15a42ab66bda1a3a7ff0bc6f07781253ceac24a62dae44386cbe1a6070816b"
+        "chars": 32944,
+        "sha256": "32bb838e188ada48a17109d5d38fdc49ec3e6c65135a1987b692119c080040f1"
       }
     },
     "tools": [
@@ -246,10 +252,16 @@
         "type": "function"
       },
       {
-        "description": "You MUST call this tool to hang up and disconnect the call when the conversation is finished. Do NOT output a goodbye message in your text, just call this tool. The tool itself will say the final goodbye to the user and then disconnect.",
+        "description": "You MUST call this tool to hang up and disconnect the call when the conversation is finished. Do NOT output a goodbye message in your text, just call this tool. The tool itself will say the final goodbye to the user and then disconnect. Set abusive to true ONLY when ending the call under the ABUSIVE CALLER RULE.",
         "name": "end_call",
         "parameters": {
-          "properties": {},
+          "properties": {
+            "abusive": {
+              "default": false,
+              "title": "Abusive",
+              "type": "boolean"
+            }
+          },
           "title": "EndCallArgs",
           "type": "object"
         },

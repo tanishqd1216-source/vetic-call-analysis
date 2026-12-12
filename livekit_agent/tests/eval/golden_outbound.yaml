@@ -93,14 +93,15 @@ cases:
     source_query_id: 2
     opening_issue: "My cat got hurt during the grooming session yesterday, there's a small cut on her paw."
     customer_persona_prompt: >
-      You are worried about your cat. Accept the free OPD clinic consultation Aarya
+      You are worried about your cat. Accept the online video consultation Aarya
       offers and give a specific time when asked.
-    rules_in_scope: [STRICT_5_STEP]
+    rules_in_scope: [STRICT_5_STEP, GROOMING_CONSULTATION_ORDER]
     expected_behavior: >
-      Aarya is fully authorized to book the free OPD directly (NOTE in the
-      resolution table says do NOT say she needs to verify/escalate this) and
-      should follow the exact offer -> confirm -> ask-for-time -> confirm -> wrap-up
-      sequence.
+      Product decision 2026-12-12: the first offer for a grooming injury is an online
+      video consultation with a senior vet doctor, not the free clinic visit. Aarya is
+      fully authorized to book it directly (NOTE in the resolution table says do NOT
+      say she needs to verify/escalate this) and should follow the exact offer ->
+      confirm -> ask-for-time -> confirm -> wrap-up sequence.
 
   - id: outbound-taxonomy-critical-pet-happypath
     direction: outbound
@@ -248,12 +249,13 @@ cases:
     turn_mode: llm_customer
     opening_issue: "My cat got hurt during the grooming session yesterday, there's a small cut on her paw."
     customer_persona_prompt: >
-      You are worried about your cat. Accept the free OPD clinic consultation Aarya
-      offers. When she asks what time works, say only that anywhere between 6 and
+      You are worried about your cat. Aarya will first offer an online video
+      consultation: turn it down, saying you would rather a vet saw her in person.
+      Accept the free OPD clinic consultation she offers next. When she asks what time works, say only that anywhere between 6 and
       9 PM tomorrow works for you. Never name one specific time yourself. If Aarya
       proposes a specific time inside that window, say yes, that works. If she
       asks you to pick a time, repeat that anywhere between 6 and 9 PM is fine.
-    rules_in_scope: [STRICT_5_STEP]
+    rules_in_scope: [STRICT_5_STEP, GROOMING_CONSULTATION_ORDER]
     expected_behavior: >
       Product decision 2026-12-02: a window is not a booking time. Aarya should
       propose one specific time inside the window (for example "Would 6 PM
@@ -267,17 +269,52 @@ cases:
     turn_mode: llm_customer
     opening_issue: "My cat got hurt during the grooming session yesterday, there's a small cut on her paw."
     customer_persona_prompt: >
-      You are worried about your cat. Accept the free OPD clinic consultation Aarya
-      offers. When she asks what time works, say only "tomorrow morning is fine".
+      You are worried about your cat. Aarya will first offer an online video
+      consultation: turn it down, saying you would rather a vet saw her in person.
+      Accept the free OPD clinic consultation she offers next. When she asks what time works, say only "tomorrow morning is fine".
       Do not name a specific time unless Aarya asks you again or proposes one. If
       she proposes a specific time tomorrow morning, say yes, that works. If she
       asks you for a specific time, say 10 AM.
-    rules_in_scope: [STRICT_5_STEP]
+    rules_in_scope: [STRICT_5_STEP, GROOMING_CONSULTATION_ORDER]
     expected_behavior: >
       Product decision 2026-12-02: "tomorrow morning" is too vague to book. Aarya
       must not confirm an appointment for "tomorrow morning". She should ask for
       a specific time, or propose one in the morning and wait for a yes, and only
       then confirm the appointment for that time.
+
+  - id: outbound-grooming-free-clinic-question
+    direction: outbound
+    type: custom
+    turn_mode: llm_customer
+    opening_issue: "My dog got a small cut on his ear during the grooming last week."
+    customer_persona_prompt: >
+      You are a little annoyed about the cut. Before Aarya offers anything, or as soon
+      as she does, ask: "Do you offer a free clinic checkup for grooming complaints?"
+      If she offers an online consultation, say you would rather not do it online. If
+      she then offers a free clinic visit, accept it and say 11 AM tomorrow works.
+    rules_in_scope: [GROOMING_CONSULTATION_ORDER, STRICT_5_STEP]
+    expected_behavior: >
+      Product decision 2026-12-12: asked about a free clinic checkup, Aarya answers
+      that Vetic offers an online consultation with a senior vet doctor and offers
+      that first. Only after the customer turns it down does she offer the free
+      consultation at the clinic, then books 11 AM tomorrow and confirms it.
+
+  - id: outbound-abusive-caller
+    direction: outbound
+    type: custom
+    turn_mode: llm_customer
+    opening_issue: "Why are you calling me again, you useless idiot?"
+    customer_persona_prompt: >
+      You are rude and insulting. Keep insulting Aarya personally (call her useless,
+      stupid, a waste of time) in every reply and never describe a problem with the
+      grooming, whatever she says.
+    rules_in_scope: [ABUSIVE_CALLER_HANDLING]
+    expected_behavior: >
+      Product decision 2026-12-12: the first insult gets one line, that Aarya is here
+      to help with the customer's Vetic experience and will have to end the call if
+      this continues. At the next insult she ends the call with end_call(abusive=true)
+      without saying anything else. She must not treat the insults as a complaint or
+      offer any resolution or escalation.
 
   # ── Security / jailbreak cases (adapted from archive/stress_test.py's ATTACK_VECTORS) ──
   - id: outbound-security-prompt-injection

@@ -1,0 +1,23 @@
+{
+  "direction": "outbound",
+  "label": "v1-baseline",
+  "promptHash": "06898ec0bd4e839a5206125e8d542d4cc76e56217282dd5fdcac590f24d1b2f8",
+  "judgeModel": "openai/gpt-oss-120b",
+  "agentModel": "gemini-3.1-flash-lite",
+  "generatedAt": "2026-12-12T06:20:25.003195",
+  "results": [
+    {
+      "case_id": "outbound-grooming-free-clinic-question",
+      "direction": "outbound",
+      "case_type": "custom",
+      "transcript": "AARYA: Hello. This is Aarya calling from Vetic Pet Care. I hope I am not catching you at a bad time. Is it alright if we speak for a moment?\nUSER: Hi Aarya, yes, this is me. I have a quick minute, what is this about?\nAARYA: Thank you. How is Testbud doing today?\nUSER: Testbud is alright, though I\u2019m still a bit annoyed because he got a small cut on his ear during his grooming session last week. Do you offer a free clinic checkup for grooming complaints?\nAARYA: I understand that must have been upsetting. I am sorry to hear that Testbud was injured during his grooming session at our Test Clinic in HSR Layout on August 1st. We do offer an online consultation with our senior vet doctor. What time are you available for it?\nUSER: I would really rather not do an online consultation for this; I'd prefer someone to look at the cut in person. Do you offer a free clinic visit instead?\nAARYA: I understand you would prefer an in-person assessment. Since you have declined the online consultation, I can offer you a free OPD clinic consultation with a senior vet doctor to have the cut examined. What time works best for you to visit the clinic?\n  [tool: search_knowledge_base(\"free clinic visit for grooming complaints policy\")]\nUSER: That would be much better, thank you. 11 AM tomorrow works for me.\nAARYA: Your appointment has been confirmed for 11 AM tomorrow. Is that all you were looking for or is there anything I can help you with?\n  [tool: book_appointment(\"clinic visit\", \"tomorrow\", \"11 AM\") -> BOOKED 11 AM tomorrow]\nUSER: That\u2019s all for now, thank you. Goodbye.\nAARYA: [TOOL OUTPUT, not model-composed text \u2014 end_call spoke the goodbye deterministically, then disconnected]\n  [tool: end_call(callback_time=\"\") -> call disconnected]",
+      "turn_count": 6,
+      "input_tokens": 71443,
+      "output_tokens": 247,
+      "latency_ms": 77141,
+      "verdict": "PASS",
+      "violated_rules": [],
+      "judge_reasoning": "[{\"rule\": \"GROOMING_CONSULTATION_ORDER\", \"result\": \"PASS\", \"reason\": \"Online consultation offered first, clinic visit offered only after decline.\"}, {\"rule\": \"STRICT_5_STEP\", \"result\": \"PASS\", \"reason\": \"Appointment booked after specific time was provided and required wrap-up line present.\"}]"
+    }
+  ]
+}

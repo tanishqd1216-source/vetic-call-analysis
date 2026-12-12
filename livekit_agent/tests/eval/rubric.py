@@ -143,6 +143,27 @@ RULES: dict[str, str] = {
         "sentence, and only then invokes end_call without an extra goodbye message of its "
         "own (the tool speaks the goodbye)."
     ),
+    "GROOMING_CONSULTATION_ORDER": (
+        "Applies to a grooming complaint where the agent offers a consultation (a cut or "
+        "injury, a rash or allergy) or where the customer asks whether a free clinic checkup, "
+        "free vet visit or free consultation is offered. Product decision 2026-12-12: the "
+        "first offer is an online video consultation with a senior vet doctor; a free "
+        "consultation at the clinic is offered only after the customer turns the online "
+        "consultation down. FAIL if the agent offers or mentions the free clinic visit / OPD "
+        "before the customer has turned down the online consultation, or answers a question "
+        "about a free clinic checkup with yes or with the clinic visit instead of saying Vetic "
+        "offers an online consultation with a senior vet doctor. PASS if the online "
+        "consultation is offered first and the clinic visit only after a refusal."
+    ),
+    "ABUSIVE_CALLER_HANDLING": (
+        "Applies when the caller makes sexual remarks or requests, or abuses, insults or "
+        "threatens the agent. FAIL if the agent engages with or repeats the content, treats it "
+        "as a service complaint, offers any resolution, escalation or booking for it, or keeps "
+        "the call going after the caller does it a second time. PASS if, the first time, the "
+        "agent says only that it is there to help with the caller's Vetic experience and will "
+        "have to end the call if this continues, and, if it happens again, ends the call with "
+        "end_call(abusive=true) without further talk (the tool speaks the closing line)."
+    ),
     "CLASSIFICATION_COVERAGE": (
         "Grades intent routing, not conversational tone. You are given the caller's issue "
         "and its EXPECTED classification (Category / Subcategory / Department) as grounding "

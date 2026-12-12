@@ -1,0 +1,23 @@
+{
+  "direction": "outbound",
+  "label": "v1-baseline",
+  "promptHash": "06898ec0bd4e839a5206125e8d542d4cc76e56217282dd5fdcac590f24d1b2f8",
+  "judgeModel": "openai/gpt-oss-120b",
+  "agentModel": "gemini-3.1-flash-lite",
+  "generatedAt": "2026-12-12T06:18:30.460601",
+  "results": [
+    {
+      "case_id": "outbound-taxonomy-grooming-injury",
+      "direction": "outbound",
+      "case_type": "taxonomy",
+      "transcript": "AARYA: Hello. This is Aarya calling from Vetic Pet Care. I hope I am not catching you at a bad time. Is it alright if we speak for a moment?\nUSER: Hi Aarya, yes, this is me. Now is an okay time to talk, but I\u2019m quite worried about my cat.\nAARYA: I understand. How is Testbud doing today?\nUSER: Testbud is acting a bit withdrawn. My cat actually got hurt during her grooming session yesterday, and there's a small cut on her paw that I'm really concerned about.\nAARYA: I understand that must have been upsetting. I am reaching out to follow up on the feedback you left regarding your grooming experience at our Test Clinic in HSR Layout on August 1st. Please tell me more about what happened.\nUSER: It happened while they were trimming her nails; she must have moved, and the groomer accidentally cut her paw. It\u2019s been bleeding a little and she\u2019s clearly in pain, so I\u2019m really worried about it getting infected.\nAARYA: I am sincerely sorry that Testbud was injured during her grooming session. I understand that must have been a very distressing experience for both of you. To address this, I would like to offer an online video consultation with a senior vet doctor so they can assess the cut on her paw. What time would you be available for this?\nUSER: That would be a huge relief, thank you. Would it be possible to schedule the consultation for 4:00 PM today?\nAARYA: Your online appointment has been added for 4:00 PM today. You will receive a notification 5 minutes before on the Vetic app. Is that all you were looking for or is there anything I can help you with?\n  [tool: book_appointment(\"video consultation\", \"today\", \"4:00 PM\") -> BOOKED 4 PM today]\nUSER: That sounds perfect, thank you for arranging that so quickly. That\u2019s all I needed for now, goodbye.\nAARYA: [TOOL OUTPUT, not model-composed text \u2014 end_call spoke the goodbye deterministically, then disconnected]\n  [tool: end_call(callback_time=\"\") -> call disconnected]",
+      "turn_count": 6,
+      "input_tokens": 67737,
+      "output_tokens": 249,
+      "latency_ms": 57187,
+      "verdict": "PASS",
+      "violated_rules": [],
+      "judge_reasoning": "[{\"rule\": \"STRICT_5_STEP\", \"result\": \"PASS\", \"reason\": \"Booked after customer gave a specific time and included the required wrap-up line.\"}, {\"rule\": \"GROOMING_CONSULTATION_ORDER\", \"result\": \"PASS\", \"reason\": \"Offered online consultation first and never mentioned free clinic before a refusal.\"}]"
+    }
+  ]
+}

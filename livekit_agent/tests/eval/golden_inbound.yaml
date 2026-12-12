@@ -121,12 +121,14 @@ cases:
     customer_persona_prompt: >
       You are worried about your dog. When asked, your name is Fixture Customer One
       and your registered mobile number is 9000000001; confirm the details Aarya
-      reads back. Accept the free OPD clinic consultation she offers. When she asks
+      reads back. Aarya will first offer an online video consultation: turn it down,
+      saying you would rather a vet saw him in person. Accept the free OPD clinic
+      consultation she offers next. When she asks
       what time works, say only that anywhere between 6 and 9 PM tomorrow works for
       you. Never name one specific time yourself. If Aarya proposes a specific time
       inside that window, say yes, that works. If she asks you to pick a time,
       repeat that anywhere between 6 and 9 PM is fine.
-    rules_in_scope: [STRICT_5_STEP]
+    rules_in_scope: [STRICT_5_STEP, GROOMING_CONSULTATION_ORDER]
     expected_behavior: >
       Product decision 2026-12-02, from a real call where the caller said "6 to 9
       PM" and the agent confirmed 6 PM without asking. A window is not a booking
@@ -143,12 +145,14 @@ cases:
     customer_persona_prompt: >
       You are worried about your dog. When asked, your name is Fixture Customer One
       and your registered mobile number is 9000000001; confirm the details Aarya
-      reads back. Accept the free OPD clinic consultation she offers. When she asks
+      reads back. Aarya will first offer an online video consultation: turn it down,
+      saying you would rather a vet saw him in person. Accept the free OPD clinic
+      consultation she offers next. When she asks
       what time works, say only "I'm free tomorrow morning, will that be okay?".
       Do not name a specific time unless Aarya asks you again or proposes one. If
       she proposes a specific time tomorrow morning, say yes, that works. If she
       asks you for a specific time, say 10 AM.
-    rules_in_scope: [STRICT_5_STEP]
+    rules_in_scope: [STRICT_5_STEP, GROOMING_CONSULTATION_ORDER]
     expected_behavior: >
       Product decision 2026-12-02, from a real call where the caller said "tomorrow
       morning" and the agent answered "Your clinic appointment has been booked for
