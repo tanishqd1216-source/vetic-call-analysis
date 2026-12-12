@@ -60,6 +60,42 @@ from integrations_loader import load_mcp_servers
 # Keep strong references to background tasks to prevent garbage collection
 background_tasks = set()
 
+# Said, word for word, when the call has to end without the model. Call
+# web-call-0a59b616 (2026-12-12): Gemini blocked three replies in a row as
+# PROHIBITED_CONTENT and the caller heard silence until they hung up.
+MODEL_REFUSED_LINE = "I'm sorry, I can't continue this conversation. I'm ending the call now. Goodbye."
+MODEL_FAILED_LINE = "I'm sorry, I'm having a technical problem and can't continue this call right now. Goodbye."
+# end_call(abusive=True), under the ABUSIVE CALLER RULE in agent_shared.py.
+ABUSIVE_CALLER_LINE = "I'm ending this call now. Goodbye."
+
+_REFUSAL_MARKS = ("PROHIBITED_CONTENT", "block_reason", "SAFETY", "content_filter")
+
+
+def model_refused(error: BaseException | None) -> bool:
+    """Whether a failed model request was the provider refusing to answer (a
+    safety block) rather than the request failing."""
+    return error is not None and any(mark in str(error) for mark in _REFUSAL_MARKS)
+
+
+def end_call_on_model_error(agent, session, ev, log: logging.Logger):
+    """AgentSession's "error" handler. A model request that failed for good
+    ends the call with a fixed line; anything else is left to LiveKit. Returns
+    the hang-up task, or None."""
+    error = getattr(ev, "error", None)
+    if getattr(error, "type", None) != "llm_error" or getattr(error, "recoverable", True):
+        return None
+    refused = model_refused(getattr(error, "error", None))
+    log.warning("model %s, ending the call: %s", "refused to answer" if refused else "request failed",
+                getattr(error, "error", None))
+    task = asyncio.create_task(agent.hang_up(
+        session,
+        MODEL_REFUSED_LINE if refused else MODEL_FAILED_LINE,
+        "model_refused" if refused else "model_error",
+    ))
+    background_tasks.add(task)
+    task.add_done_callback(background_tasks.discard)
+    return task
+
 # Used when a preloaded-context call does not say who it is for.
 DEFAULT_TEST_CALL_IDENTIFIER = "352027"
 
@@ -345,6 +381,7 @@ def definition_info(resolved) -> dict:
 
 class ConfiguredAgent(Agent):
     silence_end: bool = False  # Set to True when call ends due to user silence/no response
+    hanging_up: bool = False  # Set by hang_up(), so the call is ended only once
     call_ended_reported: bool = False  # Guards the shutdown-callback fallback in run_call from
     # double-firing call_ended when end_call/silence_watcher already reported it themselves.
 
@@ -530,7 +567,8 @@ class ConfiguredAgent(Agent):
 
     def mark_dashboard_ended(self, *, reason: str | None = None) -> None:
         """`reason` is why the call ended, as the dashboard's call record shows
-        it: "normal", "silence_timeout", or "caller_disconnected"."""
+        it: "normal", "silence_timeout", "caller_disconnected", "abusive_caller",
+        "model_refused" or "model_error"."""
         self._dashboard_state.update({
             "active": False,
             "phase": "Ended",
@@ -539,12 +577,41 @@ class ConfiguredAgent(Agent):
         })
         self._write_dashboard_state()
 
-    def report_call_ended_early(self, room_name: str) -> None:
+    def report_call_ended_early(self, room_name: str, reason: str | None = None) -> None:
         """ops_dashboard agents report the end of the call, with the dashboard
         state, before the goodbye is spoken."""
-        self.mark_dashboard_ended()
+        self.mark_dashboard_ended(reason=reason)
         self.call_ended_reported = True
         fire_event(room_name, self.definition.direction, "call_ended", self.ended_payload(self._dashboard_state))
+
+    async def hang_up(self, session, line: str, reason: str) -> bool:
+        """Say `line` in full, then end the call and report it with `reason`.
+        Returns False, doing nothing, when the call is already being ended."""
+        if self.hanging_up:
+            return False
+        self.hanging_up = True
+        room_name = get_job_context().room.name
+        if self.definition.ops_dashboard:
+            self.report_call_ended_early(room_name, reason=reason)
+        try:
+            # Wait until the line has fully played (not just started) before
+            # hanging up, or deleting the room clips it.
+            handle = session.say(line, allow_interruptions=False)
+            await handle.wait_for_playout()
+        except Exception as e:
+            self._log.warning("closing line playback failed: %s", e)
+        try:
+            await delete_livekit_room(room_name)
+            self._log.info("deleted room %s to end the call for the caller", room_name)
+            if not self.definition.ops_dashboard:
+                self.call_ended_reported = True
+                fire_event(room_name, self.definition.direction, "call_ended", self.ended_payload({
+                    "owner": self._owner_name,
+                    "reason": reason,
+                }))
+        except Exception as e:
+            self._log.warning("delete_room failed: %s", e)
+        return True
 
     async def _lookup_and_apply(self, mobile_number: str, no_match_note: str = "") -> str:
         """Shared lookup logic for lookup_customer and use_caller_id: fetch the record,
@@ -714,38 +781,21 @@ class ConfiguredAgent(Agent):
 
     def _end_call_tool(self):
         log = self._log
-        direction = self.definition.direction
 
         @function_tool
-        async def end_call(ctx: RunContext) -> str | None:
-            """You MUST call this tool to hang up and disconnect the call when the conversation is finished. Do NOT output a goodbye message in your text, just call this tool. The tool itself will say the final goodbye to the user and then disconnect."""
+        async def end_call(ctx: RunContext, abusive: bool = False) -> str | None:
+            """You MUST call this tool to hang up and disconnect the call when the conversation is finished. Do NOT output a goodbye message in your text, just call this tool. The tool itself will say the final goodbye to the user and then disconnect. Set abusive to true ONLY when ending the call under the ABUSIVE CALLER RULE."""
+            if abusive:
+                log.info("end_call tool invoked for an abusive caller — closing line, then closing")
+                await self.hang_up(ctx.session, ABUSIVE_CALLER_LINE, "abusive_caller")
+                return None
             blocker = self.booking.end_call_blocker()
             if blocker:
                 log.info("end_call refused: %s", blocker.split(".")[0])
                 return blocker
             log.info("end_call tool invoked — speaking goodbye, then closing")
-            if self.definition.ops_dashboard:
-                self.report_call_ended_early(get_job_context().room.name)
-            bye = self.goodbye_text()
-            try:
-                # Speak the goodbye and WAIT until it has fully finished playing (not just
-                # started) before hanging up — otherwise deleting the room clips it.
-                handle = ctx.session.say(bye, allow_interruptions=False)
-                await handle.wait_for_playout()
-            except Exception as e:
-                log.warning("goodbye playback failed: %s", e)
-            try:
-                room_name = get_job_context().room.name
-                await delete_livekit_room(room_name)
-                log.info("deleted room %s to end the call for the caller", room_name)
-                if not self.definition.ops_dashboard:
-                    self.call_ended_reported = True
-                    fire_event(room_name, direction, "call_ended", self.ended_payload({
-                        "owner": self._owner_name,
-                        "reason": "silence_timeout" if self.silence_end else "normal",
-                    }))
-            except Exception as e:
-                log.warning("delete_room failed: %s", e)
+            await self.hang_up(ctx.session, self.goodbye_text(), "silence_timeout" if self.silence_end else "normal")
+            return None
 
         return end_call
 
@@ -804,6 +854,12 @@ async def run_call(ctx: JobContext, resolved, mcp_servers_task: "asyncio.Future 
         ctx.room.name, direction, latency_csv_for(definition), LATENCY_HEADER, log,
         on_row=lambda row: room_feed.publish(ctx.room, room_feed.LATENCY_ATTRIBUTE, row, log),
     ))
+
+    # A model request that fails for good (Gemini blocking a reply as
+    # PROHIBITED_CONTENT, or an error retries did not cure) leaves the agent with
+    # nothing to say. LiveKit only closes the session after several of them, and
+    # the caller hears silence meanwhile. End the call at once with a fixed line.
+    session.on("error", lambda ev: end_call_on_model_error(agent, session, ev, log))
 
     # Fallback for the one hangup path neither end_call nor the silence watcher
     # covers: the CALLER disconnecting first (e.g. closing the browser tab or
@@ -922,6 +978,8 @@ async def run_call(ctx: JobContext, resolved, mcp_servers_task: "asyncio.Future 
                     break
 
                 await asyncio.sleep(1)
+                if agent.hanging_up:  # end_call or a failed model request is ending the call
+                    break
                 now = asyncio.get_event_loop().time()
                 # If flags are stuck for more than 40s, force reset them
                 if is_user_speaking and now - last_activity_time > 40.0:
@@ -939,6 +997,7 @@ async def run_call(ctx: JobContext, resolved, mcp_servers_task: "asyncio.Future 
                             try:
                                 # Mark the agent so end_call (if triggered) also uses the right message
                                 agent.silence_end = True
+                                agent.hanging_up = True
                                 if definition.ops_dashboard:
                                     agent.report_call_ended_early(ctx.room.name)
                                 # Read the owner name now — with "lookup" it may have

@@ -111,7 +111,10 @@ END_CALL_TOOL = {
                         "for you, so do not say it yourself first.",
         "parameters": {
             "type": "object",
-            "properties": {"callback_time": {"type": "string", "description": "e.g. \"6 PM\", if applicable."}},
+            "properties": {
+                "callback_time": {"type": "string", "description": "e.g. \"6 PM\", if applicable."},
+                "abusive": {"type": "boolean", "description": "true ONLY when ending the call under the ABUSIVE CALLER RULE."},
+            },
         },
     },
 }
@@ -847,10 +850,19 @@ def agent_turn(agent_messages: list, tools: list, desk: BookingDesk | None = Non
                 booked, result_text = desk.request(*wanted)
                 outcome = f"BOOKED {desk.booked.spoken}" if booked else "NOT BOOKED"
                 tool_log.append("[tool: book_appointment(" + ", ".join(f'"{w}"' for w in wanted) + f") -> {outcome}]")
-            elif name == "end_call" and (blocker := desk.end_call_blocker()):
+            elif name == "end_call" and not args.get("abusive") and (blocker := desk.end_call_blocker()):
                 # The live tool refuses to hang up with a booking half done.
                 result_text = blocker
                 tool_log.append("[tool: end_call() -> REFUSED, the booking is not finished]")
+            elif name == "end_call" and args.get("abusive"):
+                # The live tool says agent_runtime.ABUSIVE_CALLER_LINE and hangs up.
+                tool_log.append("[tool: end_call(abusive=true) -> call disconnected]")
+                agent_messages.append({"role": "tool", "tool_call_id": tc.id, "content": "OK, call ended."})
+                _drain_remaining_tool_calls(agent_messages, msg.tool_calls, tc.id)
+                return (
+                    "[TOOL OUTPUT, not model-composed text — end_call(abusive) spoke this deterministically] "
+                    "I'm ending this call now. Goodbye. [then disconnected]"
+                ), tool_log, True, (in_tok, out_tok)
             elif name == "end_call":
                 callback_time = args.get("callback_time", "")
                 # Mirrors the real end_call tool's own Python-composed confirmation

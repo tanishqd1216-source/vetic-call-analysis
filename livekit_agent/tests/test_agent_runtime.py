@@ -980,6 +980,7 @@ def run_fake_call(monkeypatch, definition, events, *, mcp_servers=()):
 EXPECTED_HANDLERS = {
     "metrics_collected", "user_state_changed", "agent_state_changed",
     "conversation_item_added", "user_input_transcribed", "agent_false_interruption",
+    "error",
 }
 
 
@@ -1268,3 +1269,121 @@ def test_every_worker_keeps_one_prewarmed_process(monkeypatch):
     assert options.num_idle_processes == 1 and options.initialize_process_timeout == 60.0
     monkeypatch.setenv("AGENT_IDLE_PROCESSES", "0")
     assert agent_runtime.worker_options(agent_outbound.entrypoint, "vetic_outbound").num_idle_processes == 0
+
+
+# ── Ending the call without the model ─────────────────────────────────────────
+# Call web-call-0a59b616 (2026-12-12): Gemini blocked three replies in a row as
+# PROHIBITED_CONTENT and the caller heard silence until they hung up.
+
+BLOCKED = '{"block_reason":"PROHIBITED_CONTENT","block_reason_message":null,"safety_ratings":null}'
+
+
+def model_error(message, *, recoverable=False, kind="llm_error"):
+    return types.SimpleNamespace(error=types.SimpleNamespace(
+        type=kind, recoverable=recoverable, error=RuntimeError(message)))
+
+
+def on_model_error(agent, log, *events):
+    async def run():
+        session = FakeSession(log)
+        tasks = [agent_runtime.end_call_on_model_error(agent, session, ev, agent_runtime.logging.getLogger("t"))
+                 for ev in events]
+        await asyncio.gather(*(t for t in tasks if t))
+        return tasks
+    return asyncio.run(run())
+
+
+def test_a_blocked_reply_ends_the_call_with_the_fixed_line(effects):
+    agent = agent_runtime.ConfiguredAgent(PLAIN, "prompt", "hello", "Kavita")
+    on_model_error(agent, effects, model_error(BLOCKED))
+    assert effects == [
+        ("say", agent_runtime.MODEL_REFUSED_LINE),
+        ("playout_done",),
+        ("delete_room", ROOM),
+        ("event", "outbound", "call_ended", {"owner": "Kavita", "reason": "model_refused"}),
+    ]
+
+
+def test_a_failed_model_request_ends_the_call_with_the_technical_line(effects):
+    agent = agent_runtime.ConfiguredAgent(PLAIN, "prompt", "hello", "Kavita")
+    on_model_error(agent, effects, model_error("500 internal error"))
+    assert effects[0] == ("say", agent_runtime.MODEL_FAILED_LINE)
+    assert effects[-1] == ("event", "outbound", "call_ended", {"owner": "Kavita", "reason": "model_error"})
+
+
+def test_errors_the_model_recovers_from_or_from_other_parts_are_left_alone(effects):
+    agent = agent_runtime.ConfiguredAgent(PLAIN, "prompt", "hello", "Kavita")
+    tasks = on_model_error(
+        agent, effects,
+        model_error("503 high demand", recoverable=True),
+        model_error("stt connection lost", kind="stt_error"),
+        types.SimpleNamespace(error=None),
+    )
+    assert tasks == [None, None, None] and effects == []
+
+
+def test_the_call_is_ended_once_however_many_replies_are_blocked(effects):
+    agent = agent_runtime.ConfiguredAgent(PLAIN, "prompt", "hello", "Kavita")
+    on_model_error(agent, effects, model_error(BLOCKED), model_error(BLOCKED), model_error(BLOCKED))
+    assert [e for e in effects if e[0] == "say"] == [("say", agent_runtime.MODEL_REFUSED_LINE)]
+    assert [e for e in effects if e[0] == "delete_room"] == [("delete_room", ROOM)]
+
+
+def test_with_stage_tracking_a_blocked_reply_is_reported_before_the_line(effects, tmp_path):
+    agent = agent_runtime.ConfiguredAgent(OUTBOUND, "prompt", "hello", "Kavita", user_context=RECORD)
+    on_model_error(agent, effects, model_error(BLOCKED))
+    event = effects[0]
+    assert event[:3] == ("event", "outbound", "call_ended")
+    assert event[3]["reason"] == "model_refused" and event[3]["phase"] == "Ended"
+    assert effects[1] == ("say", agent_runtime.MODEL_REFUSED_LINE)
+    assert outbound_state(tmp_path)["reason"] == "model_refused"
+
+
+def test_only_a_safety_block_counts_as_a_refusal():
+    assert agent_runtime.model_refused(RuntimeError(BLOCKED))
+    assert not agent_runtime.model_refused(RuntimeError("500 internal error"))
+    assert not agent_runtime.model_refused(None)
+
+
+def test_an_abusive_caller_is_cut_off_with_the_short_line(effects):
+    agent = agent_runtime.ConfiguredAgent(PLAIN, "prompt", "hello", "Kavita")
+    ctx = types.SimpleNamespace(session=FakeSession(effects))
+    asyncio.run(tool(agent, "end_call")(ctx, abusive=True))
+    assert effects == [
+        ("say", agent_runtime.ABUSIVE_CALLER_LINE),
+        ("playout_done",),
+        ("delete_room", ROOM),
+        ("event", "outbound", "call_ended", {"owner": "Kavita", "reason": "abusive_caller"}),
+    ]
+
+
+def test_a_booking_in_progress_does_not_keep_an_abusive_caller_on_the_line(effects, monkeypatch):
+    agent = agent_runtime.ConfiguredAgent(PLAIN, "prompt", "hello", "Kavita")
+    monkeypatch.setattr(agent.booking, "end_call_blocker", lambda: "Not yet. Confirm the booking first.")
+    ctx = types.SimpleNamespace(session=FakeSession(effects))
+    assert asyncio.run(tool(agent, "end_call")(ctx)) == "Not yet. Confirm the booking first."
+    assert effects == []
+    asyncio.run(tool(agent, "end_call")(ctx, abusive=True))
+    assert effects[0] == ("say", agent_runtime.ABUSIVE_CALLER_LINE)
+
+
+# ── What the agents are told ──────────────────────────────────────────────────
+
+def test_both_agents_offer_the_video_consultation_before_the_free_clinic_visit():
+    for module in (agent_inbound, agent_outbound):
+        prompt = module.build_instructions("", "")
+        for category in ("CATEGORY: Pet got a cut or injury during grooming session", "CATEGORY: Rash or allergy after grooming"):
+            section = prompt[prompt.index(category):]
+            section = section[:section.index("CATEGORY:", len(category))]
+            video = section.index("Offer an online video consultation with a senior vet doctor")
+            clinic = section.index("ONLY if they turn down the video consultation: offer a free OPD")
+            assert video < clinic, (module.__name__, category)
+        assert '"We do offer an online consultation with our senior vet doctor."' in prompt
+        assert "Never offer the clinic visit first." in prompt
+
+
+def test_both_agents_are_told_how_to_end_an_abusive_call():
+    for module in (agent_inbound, agent_outbound):
+        prompt = module.build_instructions("", "")
+        assert "ABUSIVE CALLER RULE (CRITICAL)" in prompt
+        assert "invoke end_call with abusive set to true" in prompt
