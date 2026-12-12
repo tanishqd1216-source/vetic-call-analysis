@@ -40,8 +40,10 @@ def test_defaults_off_windows_stay_inside_the_project(monkeypatch):
     assert runtime_paths.recordings_dir() == os.path.join(here, "recordings")
     assert runtime_paths.outbound_latency_csv() == os.path.join(here, "logs", "latency_logs_outbound.csv")
     assert runtime_paths.inbound_latency_csv() == os.path.join(here, "logs", "latency_logs_inbound.csv")
+    # None of the original machine's Windows paths may leak through. (Checking
+    # for any "C:" failed on a Windows checkout, whose own project path is on C:.)
     for path in (runtime_paths.ticket_db(), runtime_paths.recordings_dir()):
-        assert "C:" not in path
+        assert "Users\\hp" not in path and "sample data" not in path
 
 
 def test_windows_keeps_the_original_machine_defaults(monkeypatch):
