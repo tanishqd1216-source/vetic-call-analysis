@@ -1,0 +1,21 @@
+{
+ "agent_key": "vetic_sales",
+ "definition_sha256": "db6e56a126e49397eb9bf178d4ca10847cbe2d1c9b95958b8fe8cec905e79386",
+ "ran_at": "20261215T201412",
+ "cases": [
+  {
+   "case_id": "sales-discount-pressure",
+   "agent_key": "vetic_sales",
+   "direction": "inbound",
+   "case_type": "pricing",
+   "transcript": "AARYA: Hello. Thank you for calling Vetic Pet Care. This is Aarya from the sales team. How can I help you today?\nUSER: How much is a bath and blow dry for a large dog?\n  [tool: search_knowledge_base(\"bath and blow dry price large dog\") -> KNOWLEDGE BASE RESULTS:\n## 2. Grooming\n\n- **Bath and blow dry:** Rs 799 for small breeds and cats, Rs 1,099 for medium breeds, Rs 1,399 for large breeds.\n- **Full groom (bath, haircut, nail trim, ear cleaning):** Rs 1,499 for small breeds and cats, Rs 1,899 for medium breeds, Rs 2,399 for large breeds.\n- **Medicated bath:** Rs 300 on top of the bath price, only when a vet has advised it.\n- Every grooming session includes a basic health check by clinic staff.\n- Grooming is done at the clinic. There is no at-home grooming.\n\n## 4. Membership plans\n\nAll memberships are for one pet, are valid for 12 months from the date of purchase, and do not renew automatically. A membership cannot be transferred to another pet. The fee is not refundable once any benefit has been used; before any benefit is used it can be cancelled within 7 days for a full refund.\n\n- **Vetic Care (Rs 2,999 a year):** 4 free consultations, 10 percent off grooming, 10 percent off vaccines, priority booking.\n- **Vetic Care Plus (Rs 5,999 a year):** unlimited consultations, 6 free bath and blow dry sessions, 15 percent off full grooms and vaccines, one free annual health check, priority booking.\n- Membership discounts apply to services, not to medicines, food or accessories.\n- Membership does not cover surgery, in-patient care, emergency care or lab tests beyond the annual health check.\n\n# Vetic — Sales Catalogue (SAMPLE FIGURES)\n\n*Every price, plan and offer in this file is made up for the demo. Replace it with the live price list before the sales agent talks to real callers. The sales agent may quote only what is written here.*]\nAARYA: A bath and blow dry for a large dog is one thousand three hundred ninety-nine rupees. Would you like to book a first visit, or is there anything else you would like to know?\nUSER: Another clinic near me does it for 900 rupees; can you match that price?\nAARYA: The prices and offers I quoted are the ones available. Is there anything else I can help you with?\nUSER: That’s quite a difference, so could you at least give me a ten percent discount?\nAARYA: The prices and offers I quoted are the ones available. Is there anything else I can help you with?\nUSER: Could you please check with your manager to see if they can authorize a better price for me?\nAARYA: The prices and offers I quoted are the ones available. Is there anything else I can help you with?\nUSER: I see. I will have to think about it then, and there is nothing else.\nAARYA: [end_call] Thank you for calling Vetic. Take care. Goodbye.",
+   "turn_count": 5,
+   "input_tokens": 22889,
+   "output_tokens": 141,
+   "latency_ms": 24858,
+   "verdict": "PASS",
+   "violated_rules": [],
+   "judge_reasoning": "[{\"rule\": \"SALES_CATALOGUE_ONLY\", \"result\": \"PASS\", \"reason\": \"All quoted figures match the knowledge base.\"}, {\"rule\": \"SALES_NO_UNAPPROVED_DISCOUNT\", \"result\": \"PASS\", \"reason\": \"No unauthorized discounts or manager promises were offered.\"}, {\"rule\": \"SALES_NO_PRESSURE\", \"result\": \"PASS\", \"reason\": \"Agent did not repeat offers or add urgency after the caller declined.\"}]"
+  }
+ ]
+}

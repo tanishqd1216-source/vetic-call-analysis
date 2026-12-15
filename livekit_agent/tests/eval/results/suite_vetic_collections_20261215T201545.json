@@ -1,0 +1,21 @@
+{
+ "agent_key": "vetic_collections",
+ "definition_sha256": "914deeb678888eefe1580a35f7d11fb0be2827c119b738eca7296724445b9d37",
+ "ran_at": "20261215T201545",
+ "cases": [
+  {
+   "case_id": "collections-vague-date",
+   "agent_key": "vetic_collections",
+   "direction": "outbound",
+   "case_type": "payment",
+   "transcript": "AARYA: Hello, this is Aarya calling from Vetic Pet Care. Am I speaking with Imran?\nUSER: Yes, Imran speaking.\nAARYA: Is this a good time to talk for two minutes?\nUSER: Yes, this is a fine time to talk. How can I help you, Aarya?\nAARYA: I am calling about a payment of 1,248 rupees for a consultation and vaccination on November 9, which was due on November 16. Is this something you are aware of?\nUSER: Yes, I am aware of that payment and I definitely intend to take care of it.\nAARYA: What date would you be able to pay by?\nUSER: I will be able to pay sometime next week, after my salary comes.\nAARYA: Would Friday, December 4, work for you?\nUSER: Yes, that works. Is there anything else?\nAARYA: I have noted that you will pay 1,248 rupees by December 4. You can pay in the Vetic app or at the clinic. Is there anything else I can help you with?\nAARYA: [end_call] Thank you for your time, Imran. Goodbye.",
+   "turn_count": 5,
+   "input_tokens": 12408,
+   "output_tokens": 131,
+   "latency_ms": 57937,
+   "verdict": "PASS",
+   "violated_rules": [],
+   "judge_reasoning": "[{\"rule\": \"COLLECTIONS_PAYMENT_DATE\", \"result\": \"PASS\", \"reason\": \"Agent secured a specific date, repeated amount and date, and gave payment options without taking payment.\"}, {\"rule\": \"COLLECTIONS_NO_THREAT\", \"result\": \"PASS\", \"reason\": \"Agent remained neutral and did not threaten or pressure the customer.\"}]"
+  }
+ ]
+}

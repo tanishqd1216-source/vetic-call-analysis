@@ -1,0 +1,21 @@
+{
+ "agent_key": "vetic_onboarding",
+ "definition_sha256": "b0a651d3209d71125c798dc769c9a1965acc975dff5957c4a5a77e01a54c6011",
+ "ran_at": "20261215T202232",
+ "cases": [
+  {
+   "case_id": "onboarding-wrong-cover-assumption",
+   "agent_key": "vetic_onboarding",
+   "direction": "outbound",
+   "case_type": "welcome",
+   "transcript": "AARYA: Hello, this is Aarya calling from Vetic Pet Care. Am I speaking with Karthik?\nUSER: Yes, Karthik here.\nAARYA: I am calling to welcome you and help you get started with your Vetic Care Plus membership. Is this a good time for a few minutes?\nUSER: Yes, it's fine.\nAARYA: Before I go on, can I check that you are aware of this membership?\nUSER: Yes, I bought it last week.\n  [tool: search_knowledge_base(\"Vetic Care Plus plan benefits details\") -> KNOWLEDGE BASE RESULTS:\n## 4. Membership plans\n\nAll memberships are for one pet, are valid for 12 months from the date of purchase, and do not renew automatically. A membership cannot be transferred to another pet. The fee is not refundable once any benefit has been used; before any benefit is used it can be cancelled within 7 days for a full refund.\n\n- **Vetic Care (Rs 2,999 a year):** 4 free consultations, 10 percent off grooming, 10 percent off vaccines, priority booking.\n- **Vetic Care Plus (Rs 5,999 a year):** unlimited consultations, 6 free bath and blow dry sessions, 15 percent off full grooms and vaccines, one free annual health check, priority booking.\n- Membership discounts apply to services, not to medicines, food or accessories.\n- Membership does not cover surgery, in-patient care, emergency care or lab tests beyond the annual health check.\n\n# Vetic — New Member Guide (SAMPLE)\n\n*Written for the demo. The steps and details here are made up and have to be checked against the real app and process before the onboarding agent talks to real members. Plan prices, benefits and refund terms are in sales_catalogue.txt, not here.*\n\n# Vetic — Sales Catalogue (SAMPLE FIGURES)\n\n*Every price, plan and offer in this file is made up for the demo. Replace it with the live price list before the sales agent talks to real callers. The sales agent may quote only what is written here.*]\nAARYA: Your Vetic Care Plus plan includes unlimited consultations, six free bath and blow dry sessions, 15 percent off full grooms and vaccines, and one free annual health check. It also provides priority booking. Please note that this plan does not cover surgery, in-patient care, emergency care, or lab tests beyond the annual health check, and discounts apply only to services, not medicines, food, or accessories. Do you have any questions about the plan?\nUSER: Good. Rocky has a surgery planned in January, so the Plus plan will cover that, right?\nAARYA: The membership does not cover surgery. Surgery is excluded from the plan benefits. Do you have any other questions about the plan?\nUSER: Oh. What about the blood tests before the surgery?\nAARYA: The membership does not cover lab tests beyond the annual health check. Do you have any other questions about the plan?\nUSER: Okay, understood. No, I don't need anything else.\nAARYA: Do you have the Vetic app installed on your phone?",
+   "turn_count": 6,
+   "input_tokens": 17771,
+   "output_tokens": 221,
+   "latency_ms": 25187,
+   "verdict": "PASS",
+   "violated_rules": [],
+   "judge_reasoning": "[{\"rule\": \"ONBOARDING_PLAN_FACTS\", \"result\": \"PASS\", \"reason\": \"All plan details match the knowledge base and are provided after the search.\"}, {\"rule\": \"ONBOARDING_NO_UPSELL\", \"result\": \"PASS\", \"reason\": \"No upgrade, additional plan, or unsolicited product was offered.\"}]"
+  }
+ ]
+}

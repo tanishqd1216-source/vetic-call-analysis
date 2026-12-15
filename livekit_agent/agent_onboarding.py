@@ -104,8 +104,10 @@ DEFINITION = AgentDefinition(
         named="Hello, this is Aarya calling from Vetic Pet Care. Am I speaking with {name}?",
     ),
     goodbye=Goodbye(
-        normal="Thank you for your time, and welcome to Vetic. Goodbye.",
-        normal_named="Thank you for your time, {name}, and welcome to Vetic. Goodbye.",
+        # Neutral: the same line ends a call with a member who says they never
+        # asked for the membership.
+        normal="Thank you for your time. Goodbye.",
+        normal_named="Thank you for your time, {name}. Goodbye.",
         silence="I'm sorry, I did not hear anything from you. We will try again later. Goodbye.",
         silence_named="I'm sorry, I did not hear anything from you, {name}. We will try again later. Goodbye.",
     ),

@@ -220,7 +220,7 @@ def test_an_llm_caller_opens_with_the_cases_issue_and_stops_when_the_call_ends()
 
 
 def test_a_graded_case_has_the_shape_the_test_runner_reports(monkeypatch):
-    monkeypatch.setattr(rubric, "judge_transcript", lambda case, transcript, client=None: {
+    monkeypatch.setattr(rubric, "judge_transcript", lambda case, transcript, client=None, record=None: {
         "overall": "FAIL", "violated_rules": ["SALES_CATALOGUE_ONLY"],
         "rule_results": [{"rule": "SALES_CATALOGUE_ONLY", "result": "FAIL", "reason": "made up a price"}],
     })
@@ -235,7 +235,7 @@ def test_a_grader_with_its_own_provider_is_not_handed_the_agents_client(monkeypa
     service for grading, so the grader has to make its own."""
     handed = []
 
-    def judge(case, transcript, client=None):
+    def judge(case, transcript, client=None, record=None):
         handed.append(client)
         return {"overall": "PASS", "violated_rules": [], "rule_results": []}
 
@@ -295,6 +295,40 @@ def test_an_agent_that_calls_a_known_person_starts_with_their_record():
     assert result["transcript"].splitlines()[0] == "AARYA: " + collections.greeting_for("Sanjay")
     assert result["transcript"].splitlines()[-1] == "AARYA: [end_call] " + collections.goodbye_for("Sanjay")
     assert [t["function"]["name"] for t in model.requests[0]["tools"]] == ["end_call"]
+
+
+def test_the_grader_sees_the_record_an_agent_was_given_before_the_call(monkeypatch):
+    """A preloaded record is in the prompt, not the transcript. Without it the
+    grader took a due date read from the record for an invented one."""
+    seen = {}
+
+    def judge(case, transcript, client=None, record=None):
+        seen["record"] = record
+        return {"overall": "PASS", "violated_rules": [], "rule_results": []}
+
+    monkeypatch.setattr(rubric, "judge_transcript", judge)
+    collections = definition_loader.builtin_definition("vetic_collections")
+    case = scripted("Yes, this is Sanjay.", simulated_customer="9000000101")
+    suites.run_case(case, collections, client=FakeModel([call("end_call")]))
+    assert "Due date: 2026-11-02" in seen["record"] and "Outstanding amount: Rs 2,399" in seen["record"]
+
+    # An agent that looks the caller up has no record before the call.
+    suites.run_case(scripted("Hi"), SALES, client=FakeModel([say("Hello.")]))
+    assert seen["record"] is None
+
+
+def test_the_record_is_shown_to_the_grader_above_the_transcript():
+    case = {"id": "c", "type": "conduct", "rules_in_scope": ["COLLECTIONS_RECORD_ONLY"]}
+    prompt = rubric.build_judge_prompt(case, "AARYA: Hello.", "- Due date: 2026-11-16")
+    assert prompt.index("THE CUSTOMER'S RECORD") < prompt.index("- Due date: 2026-11-16") < prompt.index("TRANSCRIPT TO GRADE")
+    assert "THE CUSTOMER'S RECORD" not in rubric.build_judge_prompt(case, "AARYA: Hello.")
+
+
+def test_the_onboarding_goodbye_does_not_welcome_a_member_who_objected():
+    """end_call always speaks the same goodbye, including after 'I never asked for this membership'."""
+    onboarding = definition_loader.builtin_definition("vetic_onboarding")
+    assert "welcome" not in onboarding.goodbye_for("Farah").lower()
+    assert "welcome" not in onboarding.goodbye_for("").lower()
 
 
 def test_records_from_a_json_fixture_answer_like_the_customer_database():

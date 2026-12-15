@@ -400,7 +400,7 @@ def simulate_case(case: dict, definition, suite: Suite, client=None) -> dict:
     client = client or _client()
     started = time.monotonic()
 
-    owner = ""
+    owner = context = ""
     if definition.customer_context == "preloaded":
         db = records_for(suite)
         context = db.get_user_context(str(case.get("simulated_customer", "")))
@@ -469,6 +469,8 @@ def simulate_case(case: dict, definition, suite: Suite, client=None) -> dict:
         "direction": definition.direction,
         "case_type": case.get("type"),
         "transcript": "\n".join(lines),
+        # The record the agent had before the call, which the transcript does not show.
+        "record": context,
         "turn_count": turns,
         "input_tokens": in_total,
         "output_tokens": out_total,
@@ -487,7 +489,8 @@ def run_case(case: dict, definition, suite: Suite | None = None, client=None) ->
     # The conversation's client grades it too, unless grading has a provider of
     # its own (JUDGE_LLM_PROVIDER); then the grader makes its own client.
     same_provider = llm_provider.judge_provider() == llm_provider.provider()
-    verdict = rubric.judge_transcript(case, result["transcript"], client if same_provider else None)
+    verdict = rubric.judge_transcript(case, result["transcript"], client if same_provider else None,
+                                      record=result["record"] or None)
     return {
         **result,
         "verdict": verdict["overall"],
