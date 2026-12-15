@@ -131,7 +131,36 @@ Corrections to my earlier claims: section E said the approve-my-leave handling "
 
 Add-back: 0 of 7 deletions came back. F2 touches the runtime, which the deletions kept out of scope, but it is a fix to a shared part rather than a deleted item.
 
-## Next run (needs the budget decision in C)
+## E3. First pass of the 32 cases never run on Gemini (2026-12-15 22:00-22:35)
+
+The user replaced `GEMINI_API_KEY` with a new key at 21:08 and asked for the 32 to run on it. Ran on the prompts of `b01d825d`. 193 Gemini requests and 32 Groq requests, 41 minutes, no rate-limit waits. Results: `suite_vetic_*_20261215T223542_firstpass.json`.
+
+Graded 20 of 32 PASS. By hand, 21 of 32: hr-policy-carry-forward was a grader error (restating "lapses" as "cannot be carried forward"). The wave-1 prompt rules did not change two habits of `gemini-3.1-flash-lite`:
+- **A question and end_call in the same reply: 8 cases.** 4 cut the caller off: mid-dispute ("Why should I prove it to you?"), before an instalment request was answered, before a callback time was agreed, after "today, the 3rd". In the other 4 the caller had already said "that's all".
+- **A lookup of a number the caller never said: 3 of 3 HR own-record openings** ("None", "2000", "9876543210"). With hr-approve-my-leave that is 4 of 4. The code check caught all of them.
+
+Second falsifier read (no model calls). Checked and holding:
+- onboarding-someone-else-answers told the member's brother the plan, the pet and the purchase. That is a disclosure, separate from the hang-up habit. The Onboarding rule was a non-critical line in the call flow, and the grader failed the case for another reason.
+- "9876543210" was not in the tool text the 32 ran on: the model invents it. My E2 explanation (it copied the tool's example) was wrong.
+- On a live call, a lookup match sets the owner's name before the caller confirms, and the HR note called the record "theirs". So a caller who says "that's not me" would still be treated as that person, and the goodbye would name them. The harness could not show this.
+- collections-pays-with-date: the date was recorded after a "No" that landed on a confirmation question the agent did not need to ask. Not a clean grader error, as I had said.
+- Minor, not fixed: an interest question asked twice (Sales), a complaint not passed to support (Collections waiver), a price stated without its "first consultation" condition, the weekday in the shared SPECIFIC TIME example (shared with the live agents, so left alone).
+
+**Wave 2** (`0da268b0`): `call_guards.CallGuards`, used by both the live runtime and `agent_suite`. `end_call` refuses quietly (`reply_required=False`, at most twice a call) when the agent's words since the caller last spoke end in a question. `lookup_customer` refuses a number the caller has not said. Department agents only (`GUARDED_AGENTS`); the support agents behave as before.
+
+**Wave 3** (`f926baee`):
+- A CRITICAL Onboarding RIGHT-PERSON RULE, graded by its own rule.
+- No "anything else?" in any of the four wrap-ups once the caller has closed.
+- The HR note no longer calls the record "theirs" before confirmation.
+- HR and Sales goodbyes name nobody.
+- HR_POLICY_FROM_KNOWLEDGE accepts a restatement.
+- The harness marks a conversation that ran out with the call still open.
+
+Re-graded on Groq: carry-forward now PASS; the old brother transcript now FAILs ONBOARDING_RIGHT_PERSON. 463 tests pass.
+
+Lesson: prompt rules did not move either habit on this model. Code in the tool did. Where a rule can be checked in code, check it in code.
+
+## Next run (superseded: see E4)
 
 Re-run the six conversations the wave should change: collections-wrong-person, collections-vague-date, onboarding-did-not-sign-up, onboarding-welcome-happy-path, hr-harassment-report, hr-approve-my-leave. That is about 45 Gemini requests. Then the 32 first-pass cases, about 200 requests, then a falsifier read of all of them.
 

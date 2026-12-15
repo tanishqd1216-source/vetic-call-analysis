@@ -44,7 +44,7 @@ for _path in (str(AGENT_DIR), str(HERE)):
         sys.path.insert(0, _path)
 
 from booking import BookingDesk  # noqa: E402  (standard library only)
-from call_guards import GUARDED_AGENTS, CallGuards  # noqa: E402  (standard library only)
+from call_guards import GUARDED_AGENTS, SENSITIVE_MARKERS, CallGuards  # noqa: E402  (standard library only)
 from call_stage import StageReports, needs_reply, told_to_wait  # noqa: E402  (standard library only)
 
 SNAPSHOT_PATH = AGENT_DIR / "tests" / "golden" / "agent_snapshot.json"
@@ -348,7 +348,8 @@ def _agent_turn(client, definition, messages: list, tools: list, suite: Suite,
                 context = "" if refusal else db.get_user_context(number)
                 if refusal:
                     result = refusal
-                    notes.append(f'[tool: lookup_customer("{number}") -> REFUSED, the caller has not said this number]')
+                    why = "a sensitive matter" if refusal.startswith("NOT LOOKED UP: this is a sensitive") else "the caller has not said this number"
+                    notes.append(f'[tool: lookup_customer("{number}") -> REFUSED, {why}]')
                 elif context:
                     result = LOOKUP_MATCH + context
                     # The live runtime re-issues the prompt with the record in it.
@@ -440,7 +441,7 @@ def simulate_case(case: dict, definition, suite: Suite, client=None) -> dict:
     ended = False
     desk = BookingDesk()
     stage = StageReports()
-    guards = CallGuards(enabled=definition.key in GUARDED_AGENTS)
+    guards = CallGuards(enabled=definition.key in GUARDED_AGENTS, sensitive_marker=SENSITIVE_MARKERS.get(definition.key, ""))
     desk.agent_spoke(greeting)
 
     def agent_replies(caller_text: str) -> str:

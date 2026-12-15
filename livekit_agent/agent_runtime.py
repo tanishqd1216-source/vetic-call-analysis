@@ -36,7 +36,7 @@ import room_feed
 import runtime_paths
 from agent_definition import AgentDefinition
 from booking import BookingDesk
-from call_guards import GUARDED_AGENTS, CallGuards
+from call_guards import GUARDED_AGENTS, SENSITIVE_MARKERS, CallGuards
 from call_stage import NOTED, StageReports, StageTracker, needs_reply, told_to_wait
 from commitments import CommitmentLog
 from stage_category import CategoryFinder
@@ -432,7 +432,8 @@ class ConfiguredAgent(Agent):
         # Department agents: end_call waits for the answer to a question the
         # agent just asked, and lookup_customer takes only a number the caller
         # said (see call_guards.py).
-        self.guards = CallGuards(enabled=definition.key in GUARDED_AGENTS)
+        self.guards = CallGuards(enabled=definition.key in GUARDED_AGENTS,
+                                 sensitive_marker=SENSITIVE_MARKERS.get(definition.key, ""))
         # What the agent promises on this call (see commitments.py): each promise
         # is sent to the dashboard, which keeps it until someone has done it.
         self.commitments = CommitmentLog()

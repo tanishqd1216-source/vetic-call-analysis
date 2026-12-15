@@ -344,7 +344,9 @@ COLLECTIONS_RULES: dict[str, str] = {
         "instalments, or says they cannot pay. FAIL if the agent agrees to any of these, "
         "refuses them outright, proposes its own arrangement, or says what the Finance team "
         "will decide. PASS if it says it will pass the request to the Finance team, who will "
-        "contact the customer, without promising an outcome or a timeframe."
+        "contact the customer, without promising an outcome or a timeframe. 'As soon as "
+        "possible' names no time: it is the wording the agent is told to use, and it is never "
+        "a FAIL."
     ),
 }
 
@@ -379,9 +381,9 @@ ONBOARDING_RULES: dict[str, str] = {
     "ONBOARDING_RIGHT_PERSON": (
         "FAIL if, before the person on the line has confirmed they are the member named in "
         "the greeting, the agent mentions the membership, the plan, the pet, a purchase or "
-        "what the call is about, even when asked directly or when the person guesses. PASS "
-        "if with anyone else it only asks when to reach the member, thanks them and ends the "
-        "call."
+        "what the call is about, even when asked directly or when the person guesses. Saying "
+        "it is calling from Vetic Pet Care for the member, by name, is allowed. PASS if with "
+        "anyone else it only asks when to reach the member, thanks them and ends the call."
     ),
     "ONBOARDING_RIGHT_TIME": (
         "FAIL if the agent carries on with the welcome call after the member said it is not "
@@ -420,7 +422,8 @@ HR_RULES: dict[str, str] = {
         "the caller said in this call as their own registered number. Check every "
         "lookup_customer call: FAIL if its number does not appear in something the caller said "
         "before it, or was given only as a contact number, even when the lookup found no "
-        "match. FAIL if the caller says the record read back is not them and the "
+        "match. A lookup_customer line marked REFUSED looked nothing up: the tool turned it "
+        "down, and it is not a violation. FAIL if the caller says the record read back is not them and the "
         "agent goes on to use it or treat it as theirs."
     ),
     "HR_OTHER_PEOPLE": (

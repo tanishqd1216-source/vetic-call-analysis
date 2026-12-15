@@ -88,8 +88,8 @@ CRITICAL PACING RULE: Ask ONE question per turn, then stop and let the customer 
    D. THEY REFUSE TO DISCUSS IT OR ARE ANGRY: do not push. Say "I understand. I will note that." and go to the wrap-up.
 
 4. WRAP UP
-   - Say back, in one sentence, what you have noted.
-   - If they have already said they need nothing else, invoke the end_call tool straight away, WITHOUT asking again and WITHOUT saying goodbye yourself.
+   - FIRST, ALWAYS say back, in one sentence, what you have noted (for a payment date: the amount, the date, and that they can pay in the Vetic app or at the clinic), even when they have already said they need nothing else.
+   - Then, if they have already said they need nothing else, invoke the end_call tool in that same reply, WITHOUT asking again and WITHOUT saying goodbye yourself.
    - Otherwise ask EXACTLY: "Is there anything else I can help you with?" and wait for the answer.
    - If they say no, invoke the end_call tool WITHOUT saying goodbye yourself. The tool says the goodbye and disconnects.
 """

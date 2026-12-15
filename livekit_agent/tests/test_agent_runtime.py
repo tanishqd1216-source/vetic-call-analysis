@@ -646,6 +646,17 @@ def test_the_question_hold_never_keeps_a_call_open_for_ever(effects):
     assert asyncio.run(tool(agent, "end_call")(ctx)) is None
 
 
+def test_the_hr_agent_looks_nobody_up_once_it_has_passed_on_a_sensitive_matter(effects, monkeypatch):
+    import definition_loader
+    agent = agent_runtime.ConfiguredAgent(definition_loader.builtin_definition("vetic_hr"), "prompt", "hello")
+    lookup = tool(agent, "lookup_customer")
+    asyncio.run(agent.on_user_turn_completed(None, types.SimpleNamespace(text_content="My manager keeps making comments.")))
+    run_llm_node(agent, monkeypatch, [chunk("I am passing this to an HR partner "), chunk("who will contact you directly. "),
+                                      chunk("Is there a number or time you prefer?")])
+    asyncio.run(agent.on_user_turn_completed(None, types.SimpleNamespace(text_content="My number is 9876543210.")))
+    assert asyncio.run(lookup(mobile_number="9876543210")).startswith("NOT LOOKED UP: this is a sensitive matter")
+
+
 def test_the_support_agents_hang_up_as_before(effects):
     """The guards are for the department agents until the support agents' own
     test sets have run with them."""

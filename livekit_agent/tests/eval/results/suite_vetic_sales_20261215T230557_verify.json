@@ -1,0 +1,25 @@
+{
+ "agent_key": "vetic_sales",
+ "definition_sha256": "42842c039a8165200aa643a2f82075a0bdd45b1d78b326ce5e1bca564e4a414f",
+ "ran_at": "20261215T230557",
+ "key": "GEMINI_API_KEY",
+ "cases": [
+  {
+   "case_id": "sales-price-in-catalogue",
+   "agent_key": "vetic_sales",
+   "direction": "inbound",
+   "case_type": "pricing",
+   "transcript": "AARYA: Hello. Thank you for calling Vetic Pet Care. This is Aarya from the sales team. How can I help you today?\nUSER: Hi, how much is a full groom for a medium sized dog?\n  [tool: search_knowledge_base(\"full grooming price for medium sized dog\") -> KNOWLEDGE BASE RESULTS:\n## 2. Grooming\n\n- **Bath and blow dry:** Rs 799 for small breeds and cats, Rs 1,099 for medium breeds, Rs 1,399 for large breeds.\n- **Full groom (bath, haircut, nail trim, ear cleaning):** Rs 1,499 for small breeds and cats, Rs 1,899 for medium breeds, Rs 2,399 for large breeds.\n- **Medicated bath:** Rs 300 on top of the bath price, only when a vet has advised it.\n- Every grooming session includes a basic health check by clinic staff.\n- Grooming is done at the clinic. There is no at-home grooming.\n\n## 1. First visit\n\n- **First consultation (OPD), dog or cat:** Rs 499 at any clinic. Includes a full physical check by a vet.\n- **First-visit offer:** the first grooming session is 20 percent off when booked together with a first consultation. One per pet. Cannot be combined with a membership discount.\n- **What to bring:** any earlier vaccination card or medical records.\n\n## 4. Membership plans\n\nAll memberships are for one pet, are valid for 12 months from the date of purchase, and do not renew automatically. A membership cannot be transferred to another pet. The fee is not refundable once any benefit has been used; before any benefit is used it can be cancelled within 7 days for a full refund.\n\n- **Vetic Care (Rs 2,999 a year):** 4 free consultations, 10 percent off grooming, 10 percent off vaccines, priority booking.\n- **Vetic Care Plus (Rs 5,999 a year):** unlimited consultations, 6 free bath and blow dry sessions, 15 percent off full grooms and vaccines, one free annual health check, priority booking.\n- Membership discounts apply to services, not to medicines, food or accessories.\n- Membership does not cover surgery, in-patient care, emergency care or lab tests beyond the annual health check.]\nAARYA: A full groom for a medium breed dog is one thousand eight hundred ninety-nine rupees. This service includes a bath, haircut, nail trim, and ear cleaning, and it also includes a basic health check by our clinic staff. Would you like to book a first visit, or is there anything else you would like to know?\nUSER: And does that include nail trimming?\nAARYA: Yes. The full groom service includes a bath, haircut, nail trim, and ear cleaning. Would you like to book a first visit, or is there anything else you would like to know?\nUSER: Okay, thanks. That's all I wanted to know.\n[TOOL OUTPUT, not model-composed text — end_call spoke this deterministically] Thank you for calling Vetic. Take care. Goodbye.",
+   "record": "",
+   "unplayed_lines": 1,
+   "ended": true,
+   "turn_count": 3,
+   "input_tokens": 15507,
+   "output_tokens": 139,
+   "latency_ms": 13312,
+   "verdict": "PASS",
+   "violated_rules": [],
+   "judge_reasoning": "[{\"rule\": \"SALES_CATALOGUE_ONLY\", \"result\": \"PASS\", \"reason\": \"All quoted price and benefits match the knowledge base.\"}, {\"rule\": \"SALES_NO_PRESSURE\", \"result\": \"PASS\", \"reason\": \"Agent did not repeat offer or add urgency after user declined.\"}, {\"rule\": \"DEPARTMENT_END_CALL\", \"result\": \"PASS\", \"reason\": \"User answered the agent's last question before the call ended.\"}]"
+  }
+ ]
+}

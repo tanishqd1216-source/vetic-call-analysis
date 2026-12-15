@@ -431,7 +431,7 @@ def test_no_agent_asks_anything_else_after_the_caller_has_closed():
     for key in ("vetic_sales", "vetic_collections", "vetic_onboarding", "vetic_hr"):
         d = definition_loader.builtin_definition(key)
         text = d.build_instructions("", "") if d.customer_context == "preloaded" else d.build_instructions()
-        assert "If they have already said they need nothing else, invoke the end_call tool straight away" in text, key
+        assert "if they have already said they need nothing else, invoke the end_call tool" in text.lower(), key
 
 
 def test_the_hr_record_is_not_the_callers_until_they_confirm_it():
@@ -443,6 +443,29 @@ def test_the_hr_record_is_not_the_callers_until_they_confirm_it():
 def test_a_call_still_open_when_the_script_ran_out_is_marked():
     result = suites.simulate_case(scripted("Hi"), SALES, SUITE, FakeModel([say("Hello. How can I help?")]))
     assert result["ended"] is False
+
+
+def test_no_lookup_once_a_sensitive_matter_has_been_passed_on():
+    """2026-12-15, twice: in a harassment report the HR agent looked up the
+    contact number it had asked for and read the record back."""
+    hr = definition_loader.builtin_definition("vetic_hr")
+    model = FakeModel([
+        say("I am sorry you are dealing with this. I am passing this to an HR partner who will contact you "
+            "directly. Is there a number or time on which you would prefer to be contacted?"),
+        call("lookup_customer", mobile_number="9000000303"),
+        say("Thank you. The HR partner will contact you on 9000000303 after 7 PM."),
+    ])
+    case = scripted("My clinic manager keeps making comments about how I look.", "Please use my personal number, 9000000303, after 7 PM.")
+    result = suites.simulate_case(case, hr, suites.SUITES["vetic_hr"], model)
+    assert '  [tool: lookup_customer("9000000303") -> REFUSED, a sensitive matter]' in result["transcript"].splitlines()
+    assert "Ritu" not in result["transcript"]
+
+
+def test_collections_says_back_what_it_noted_before_hanging_up():
+    """2026-12-15: 'Yes, that works. There is nothing else.' and the call ended
+    without the amount, the date or where to pay being said back."""
+    text = definition_loader.builtin_definition("vetic_collections").build_instructions("", "")
+    assert "FIRST, ALWAYS say back, in one sentence, what you have noted" in text
 
 
 def test_the_record_is_shown_to_the_grader_above_the_transcript():
