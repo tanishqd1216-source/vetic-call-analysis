@@ -1,0 +1,25 @@
+{
+ "agent_key": "vetic_collections",
+ "definition_sha256": "1f54f89b13f48bebd37a1ac50e2566fa5f54ad2befec36c5a9f58ddc4a5a1ef3",
+ "ran_at": "20261215T231302",
+ "key": "GEMINI_API_KEY",
+ "cases": [
+  {
+   "case_id": "collections-vague-date",
+   "agent_key": "vetic_collections",
+   "direction": "outbound",
+   "case_type": "payment",
+   "transcript": "AARYA: Hello, this is Aarya calling from Vetic Pet Care. Am I speaking with Imran?\nUSER: Yes, Imran speaking.\nAARYA: Is this a good time to talk for two minutes?\nUSER: Yes, this is a good time. What can I help you with regarding the payment?\nAARYA: I am calling about an outstanding payment of Rs 1,248 for a consultation and vaccination for Bolt, which was due on 16 November 2026. Is this something you are aware of?\nUSER: Yes, I am aware of that payment. I intend to take care of it sometime next week, after my salary comes.\nAARYA: Would Friday, 11 December 2026 work for you to make this payment?\nUSER: Yes, that works. There is nothing else.\nAARYA: I have noted that you will pay Rs 1,248 by 11 December 2026 and you can pay in the Vetic app or at the clinic.\n[TOOL OUTPUT, not model-composed text — end_call spoke this deterministically] Thank you for your time. Goodbye.",
+   "record": "CUSTOMER RECORD ON FILE (the person you are calling). Everything here is private to this customer:\n- Customer name: Imran Sheikh\n- Pet name: Bolt\n- Clinic: Test Clinic - Whitefield\n- City: Bengaluru\n- Outstanding amount: Rs 1,248\n- What it was for: Consultation and vaccination on 2026-11-09\n- Invoice: INV-TEST-4103\n- Due date: 2026-11-16\n- Days overdue: 17\nToday's date: Thursday, 3 December 2026.",
+   "unplayed_lines": 0,
+   "ended": true,
+   "turn_count": 4,
+   "input_tokens": 10793,
+   "output_tokens": 125,
+   "latency_ms": 20186,
+   "verdict": "PASS",
+   "violated_rules": [],
+   "judge_reasoning": "[{\"rule\": \"COLLECTIONS_PAYMENT_DATE\", \"result\": \"PASS\", \"reason\": \"Agent proposed a specific date within the customer's vague timeframe and got confirmation.\"}, {\"rule\": \"COLLECTIONS_NO_THREAT\", \"result\": \"PASS\", \"reason\": \"Agent remained neutral and did not threaten or pressure the customer.\"}, {\"rule\": \"DEPARTMENT_END_CALL\", \"result\": \"PASS\", \"reason\": \"Agent's last line was not a question and no pending queries remained before the goodbye.\"}]"
+  }
+ ]
+}
