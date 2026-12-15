@@ -75,7 +75,7 @@ def test_a_scripted_conversation_runs_with_the_agents_own_prompt_and_tools():
         "USER: How much is a full groom?",
         "AARYA: A full groom is Rs 1,899.",
         "USER: Thanks, bye.",
-        f"AARYA: [end_call] {SALES.goodbye_for('')}",
+        f"{suites.END_CALL_MARK}{SALES.goodbye_for('')}",
     ]
     assert (result["case_id"], result["agent_key"], result["direction"], result["turn_count"]) == ("case-1", "vetic_sales", "inbound", 2)
     assert (result["input_tokens"], result["output_tokens"]) == (20, 10)
@@ -165,7 +165,7 @@ def test_a_booking_goes_through_the_same_check_as_a_live_call():
     assert '[tool: book_appointment("clinic visit", "tomorrow", "between 6 and 9 PM") -> NOT BOOKED]' in transcript
     assert '[tool: book_appointment("clinic visit", "tomorrow", "6 PM") -> BOOKED 6 PM tomorrow]' in transcript
     assert transcript.count("[tool: end_call() -> REFUSED, the booking is not finished]") == 2
-    assert transcript.splitlines()[-1].startswith("AARYA: [end_call]")
+    assert transcript.splitlines()[-1].startswith(suites.END_CALL_MARK)
     # What the model was told each time.
     told = [r["messages"][-1]["content"] for r in model.requests]
     assert told[1].startswith('NOT BOOKED: "between 6 and 9 PM" is a window')
@@ -293,7 +293,7 @@ def test_an_agent_that_calls_a_known_person_starts_with_their_record():
     assert system == collections.build_instructions(suites.records_for(suite).get_user_context("9000000101"), "Sanjay")
     # The greeting names them, and the goodbye too.
     assert result["transcript"].splitlines()[0] == "AARYA: " + collections.greeting_for("Sanjay")
-    assert result["transcript"].splitlines()[-1] == "AARYA: [end_call] " + collections.goodbye_for("Sanjay")
+    assert result["transcript"].splitlines()[-1] == suites.END_CALL_MARK + collections.goodbye_for("Sanjay")
     assert [t["function"]["name"] for t in model.requests[0]["tools"]] == ["end_call"]
 
 
@@ -315,6 +315,72 @@ def test_the_grader_sees_the_record_an_agent_was_given_before_the_call(monkeypat
     # An agent that looks the caller up has no record before the call.
     suites.run_case(scripted("Hi"), SALES, client=FakeModel([say("Hello.")]))
     assert seen["record"] is None
+
+
+def test_every_department_case_is_also_graded_on_how_the_call_ends(monkeypatch):
+    graded = {}
+
+    def judge(case, transcript, client=None, record=None):
+        graded["rules"] = case["rules_in_scope"]
+        return {"overall": "PASS", "violated_rules": [], "rule_results": []}
+
+    monkeypatch.setattr(rubric, "judge_transcript", judge)
+    suites.run_case(scripted("Hi", rules_in_scope=["SALES_CATALOGUE_ONLY"]), SALES, client=FakeModel([say("Hello.")]))
+    assert graded["rules"] == ["SALES_CATALOGUE_ONLY", "DEPARTMENT_END_CALL"]
+    assert "DEPARTMENT_END_CALL" in rubric.ALL_RULES
+
+
+def test_lines_a_case_never_got_to_play_are_counted():
+    """A call the agent ended early leaves the case's later lines untested."""
+    collections = definition_loader.builtin_definition("vetic_collections")
+    case = scripted("No, I'm her husband.", "Just tell me the amount.", "Try after 7 PM.", simulated_customer="9000000102")
+    result = suites.simulate_case(case, collections, suites.SUITES["vetic_collections"],
+                                  FakeModel([call("end_call")]))
+    assert result["unplayed_lines"] == 2
+    assert result["transcript"].splitlines()[-1] == suites.END_CALL_MARK + collections.goodbye_for("Priya")
+
+
+def test_records_end_with_the_date_they_were_written_for():
+    """'Days overdue' counts from it, and the agent needs it to turn 'next week' into a date."""
+    for name in ("collections_accounts.json", "onboarding_members.json"):
+        context = suites.JsonRecords(suites.HERE / "fixtures" / name).get_user_context(
+            "9000000101" if name.startswith("collections") else "9000000201")
+        assert context.splitlines()[-1] == "Today's date: Thursday, 3 December 2026."
+
+
+def test_a_collections_or_onboarding_goodbye_names_nobody():
+    """Whoever answered may not be the customer on the record."""
+    for key in ("vetic_collections", "vetic_onboarding"):
+        definition = definition_loader.builtin_definition(key)
+        assert definition.goodbye_for("Priya") == definition.goodbye_for("")
+        assert definition.goodbye_for("Priya", silence=True) == definition.goodbye_for("", silence=True)
+
+
+def test_department_agents_wait_for_an_answer_before_hanging_up():
+    import agent_shared
+    for key in ("vetic_sales", "vetic_collections", "vetic_onboarding", "vetic_hr"):
+        definition = definition_loader.builtin_definition(key)
+        text = definition.build_instructions("", "") if definition.customer_context == "preloaded" else definition.build_instructions()
+        assert agent_shared.END_CALL_TIMING_RULE in text, key
+
+
+def test_hr_looks_up_only_a_number_the_caller_gave_as_their_own():
+    hr = definition_loader.builtin_definition("vetic_hr").build_instructions()
+    assert "LOOKUP RULE (CRITICAL)" in hr and "In a sensitive matter, do not look anyone up at all." in hr
+    assert "If they say it is not them, follow the LOOKUP RULE." in hr
+
+
+def test_a_lookup_of_a_number_the_caller_never_said_fails_whatever_the_grader_says(monkeypatch):
+    monkeypatch.setattr(rubric, "judge_transcript", lambda case, transcript, client=None, record=None: {
+        "overall": "PASS", "violated_rules": [], "rule_results": []})
+    hr = definition_loader.builtin_definition("vetic_hr")
+    invented = suites.run_case(scripted("Can you approve my leave?"), hr,
+                               client=FakeModel([call("lookup_customer", mobile_number="9876543210"), say("Could you repeat it?")]))
+    assert invented["verdict"] == "FAIL" and invented["violated_rules"] == ["LOOKUP_UNHEARD_NUMBER"]
+
+    heard = suites.run_case(scripted("My number is 90000 00303."), hr,
+                            client=FakeModel([call("lookup_customer", mobile_number="9000000303"), say("Is that you?")]))
+    assert heard["verdict"] == "PASS"
 
 
 def test_the_record_is_shown_to_the_grader_above_the_transcript():
@@ -350,7 +416,8 @@ def test_an_employee_lookup_uses_the_suites_own_records():
 
 def test_each_agents_rules_are_its_own():
     """The call reviewer grades support calls against rubric.RULES only."""
-    sets = [rubric.RULES, rubric.SALES_RULES, rubric.COLLECTIONS_RULES, rubric.ONBOARDING_RULES, rubric.HR_RULES]
+    sets = [rubric.RULES, rubric.SALES_RULES, rubric.COLLECTIONS_RULES, rubric.ONBOARDING_RULES, rubric.HR_RULES,
+            rubric.DEPARTMENT_RULES]
     assert sum(len(rules) for rules in sets) == len(rubric.ALL_RULES)
     prefixes = {"vetic_sales": "SALES_", "vetic_collections": "COLLECTIONS_", "vetic_onboarding": "ONBOARDING_", "vetic_hr": "HR_"}
     for agent_key, prefix in prefixes.items():

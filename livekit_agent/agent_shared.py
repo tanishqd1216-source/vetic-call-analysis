@@ -389,3 +389,15 @@ CALL_DROP_RECOVERY_RULE = """- CALL-DROP RECOVERY RULE: If the other person's sp
 
 SPECIFIC_TIME_RULE = """- SPECIFIC TIME RULE (CRITICAL): Whenever you record a time or a date that someone commits to (a visit, a callback, a payment date), it must be SPECIFIC: one clock time on one day, or one calendar date. A window ("between 6 and 9 PM"), a part of the day ("tomorrow morning") or a loose period ("next week", "after salary", "in a few days") is NOT specific. When that is all they give you, propose ONE specific time or date inside what they said and ask if it works, e.g. "Would 6 PM tomorrow work for you?" or "Shall I note Friday the 12th?". Record it only after they say yes. Never pick one yourself and state it as agreed.
 """
+
+# Department agents (sales, collections, onboarding, HR). Found by the
+# 2026-12-15 test conversations: in 3 of 10 the agent asked a question and
+# hung up in the same turn, once before hearing the callback time it asked for.
+END_CALL_TIMING_RULE = """- END-CALL TIMING RULE (CRITICAL): Invoke end_call only after the person has answered your last question or has said goodbye. NEVER ask a question and invoke end_call in the same turn, not even "Is there anything else I can help you with?": after any question, stop and wait for the answer.
+"""
+
+# The records the outbound department agents call from end with today's date.
+# On 2026-12-15 an agent with no date proposed "Friday, December 4" to a
+# customer who had said "next week".
+TODAY_DATE_RULE = """- DATE RULE: The record may end with today's date. Work out every day and date from it, and check that any date you propose falls inside what the person said. If the record gives no date, never name a calendar date yourself: ask them which day suits them.
+"""

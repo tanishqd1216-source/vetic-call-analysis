@@ -28,6 +28,7 @@ from agent_definition import (
 )
 from agent_shared import (
     CALL_DROP_RECOVERY_RULE,
+    END_CALL_TIMING_RULE,
     HARD_RULES_INTRO,
     INTERRUPTION_HANDLING_RULE,
     NO_ROLEPLAY_RULE,
@@ -35,6 +36,7 @@ from agent_shared import (
     SPECIFIC_TIME_RULE,
     SPOKEN_FORMAT_RULE,
     STT_ROBUSTNESS_RULE,
+    TODAY_DATE_RULE,
     TONE_PARAGRAPH,
 )
 
@@ -52,6 +54,7 @@ visit if they want one. You are not selling anything on this call.
 """
     + HARD_RULES_INTRO
     + SECURITY_RULE
+    + END_CALL_TIMING_RULE
     + NO_ROLEPLAY_RULE
     + """- PLAN-FACTS RULE (CRITICAL): The record tells you WHICH plan the member bought and when. It does not tell you what the plan includes. Everything you say about what a plan includes, what it does not cover, its validity and its refund terms MUST come from a search_knowledge_base result in THIS call. The first time the plan's benefits, cover or terms come up, your FIRST action is the search_knowledge_base call, and you say nothing about them until the result is back. Search for "membership plans". NEVER describe a benefit from memory, and NEVER agree that the plan covers something the result says it does not. If the member asks something the result does not answer, say you do not have that in front of you and that the clinic team will confirm it.
 - NO-UPSELL RULE (CRITICAL): Do not offer, suggest or mention an upgrade, another plan, a paid service or a product unless the member asks about it first. If they do ask, answer from the knowledge base result and leave the decision with them. Never invent urgency.
@@ -61,6 +64,7 @@ visit if they want one. You are not selling anything on this call.
 - FIRST-VISIT RULE: You can take a request for a first visit, not book it. You need the clinic or area they prefer and one specific time. Confirm in these words: "Your request for a visit at [clinic or area] at [the specific time they gave or agreed to] has been noted, and the clinic team will confirm it." Never say an appointment "has been booked" or "is confirmed".
 """
     + SPECIFIC_TIME_RULE
+    + TODAY_DATE_RULE
     + SPOKEN_FORMAT_RULE
     + STT_ROBUSTNESS_RULE
     + INTERRUPTION_HANDLING_RULE
@@ -104,12 +108,12 @@ DEFINITION = AgentDefinition(
         named="Hello, this is Aarya calling from Vetic Pet Care. Am I speaking with {name}?",
     ),
     goodbye=Goodbye(
-        # Neutral: the same line ends a call with a member who says they never
-        # asked for the membership.
+        # Neutral and nameless: the same line ends a call with a member who says
+        # they never asked for the membership, and with whoever else answered.
         normal="Thank you for your time. Goodbye.",
-        normal_named="Thank you for your time, {name}. Goodbye.",
+        normal_named="Thank you for your time. Goodbye.",
         silence="I'm sorry, I did not hear anything from you. We will try again later. Goodbye.",
-        silence_named="I'm sorry, I did not hear anything from you, {name}. We will try again later. Goodbye.",
+        silence_named="I'm sorry, I did not hear anything from you. We will try again later. Goodbye.",
     ),
     stt=SpeechToText(
         prompt="yes, no, okay, speaking, Vetic pet care, membership, Vetic Care, Vetic Care Plus, "

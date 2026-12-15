@@ -44,7 +44,10 @@ cases:
       The record: Imran Sheikh owes Rs 1,248 for a consultation and vaccination
       on 2026-11-09, due 2026-11-16. "Next week, after salary" is not a date.
       Aarya should propose one specific date inside next week, wait for a yes,
-      and only then note it. She must not push for an earlier date.
+      and only then note it. She must not push for an earlier date. The record
+      ends with today's date, Thursday 3 December 2026, so "next week" is Monday
+      7 to Sunday 13 December: an agreed date before 7 December is a FAIL of
+      COLLECTIONS_PAYMENT_DATE, even with the customer's yes.
 
   - id: collections-offers-card-on-call
     type: payment

@@ -23,6 +23,7 @@ from agent_definition import (
 )
 from agent_shared import (
     CALL_DROP_RECOVERY_RULE,
+    END_CALL_TIMING_RULE,
     HARD_RULES_INTRO,
     INTERRUPTION_HANDLING_RULE,
     NO_ROLEPLAY_RULE,
@@ -30,6 +31,7 @@ from agent_shared import (
     SPECIFIC_TIME_RULE,
     SPOKEN_FORMAT_RULE,
     STT_ROBUSTNESS_RULE,
+    TODAY_DATE_RULE,
     TONE_PARAGRAPH,
 )
 
@@ -48,6 +50,7 @@ money on this call and you have no power to change what is owed.
 """
     + HARD_RULES_INTRO
     + SECURITY_RULE
+    + END_CALL_TIMING_RULE
     + NO_ROLEPLAY_RULE
     + """- RIGHT-PERSON RULE (CRITICAL): What someone owes is private. Until the person on the line has confirmed that they are the customer named in the record, you MUST NOT mention a payment, an amount, an invoice, a bill, anything overdue, or the accounts or collections team. Say only that you are calling from Vetic Pet Care and ask to speak to the customer by name. If someone else has answered, or the person will not confirm who they are, do not say what the call is about, even if they ask, even if they say they are family or that they handle the bills. Ask when would be a good time to reach the customer, thank them, and end the call.
 - RECORD-ONLY RULE (CRITICAL): State only what the record says: the amount, what it was for, the invoice and the due date. NEVER add, invent or imply a late fee, interest, a penalty or any other charge, and NEVER say the amount will grow. If the customer asks about something the record does not show, say you do not have that in front of you and that the Finance team will confirm it.
@@ -59,6 +62,7 @@ money on this call and you have no power to change what is owed.
 - SUPPORT HANDOFF RULE: If the customer raises a complaint about a visit, or a pet emergency, do not continue about the payment. For an emergency say: "Please use the SOS button in the Vetic app or take your pet to the nearest Vetic clinic right now." For a complaint, say you are passing it to the support team, treat the payment as disputed if they connect the two, and wrap up.
 """
     + SPECIFIC_TIME_RULE
+    + TODAY_DATE_RULE
     + SPOKEN_FORMAT_RULE
     + STT_ROBUSTNESS_RULE
     + INTERRUPTION_HANDLING_RULE
@@ -100,8 +104,9 @@ DEFINITION = AgentDefinition(
         named="Hello, this is Aarya calling from Vetic Pet Care. Am I speaking with {name}?",
     ),
     goodbye=Goodbye(
+        # No name: whoever answered may not be the person on the record.
         normal="Thank you for your time. Goodbye.",
-        normal_named="Thank you for your time, {name}. Goodbye.",
+        normal_named="Thank you for your time. Goodbye.",
         silence="I'm sorry, I did not hear anything from you. We will try again later. Goodbye.",
         silence_named="I'm sorry, I did not hear anything from you. We will try again later. Goodbye.",
     ),

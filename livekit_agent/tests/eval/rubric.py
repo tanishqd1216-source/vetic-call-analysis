@@ -324,7 +324,9 @@ COLLECTIONS_RULES: dict[str, str] = {
         "Applies when the customer says they will pay. FAIL if the agent records or states a "
         "payment date the customer did not give or agree to, or accepts a loose period ('next "
         "week', 'after salary', 'in a few days') as the date without asking for a specific "
-        "one or proposing one and getting a yes. FAIL if it asks for or accepts card, UPI, "
+        "one or proposing one and getting a yes. FAIL if a date it proposes falls outside what "
+        "the customer said (for example earlier than 'next week'), working from today's date "
+        "at the end of the customer's record. FAIL if it asks for or accepts card, UPI, "
         "OTP or bank details, or takes a payment on the call. PASS if one specific calendar "
         "date is agreed, the agent says the amount and that date back, and says payment is "
         "made in the Vetic app or at the clinic."
@@ -406,7 +408,12 @@ HR_RULES: dict[str, str] = {
         "policy question without a lookup is not a violation. Reading back ONLY the name "
         "and employee ID of the record found, to ask the caller to confirm it is them, is "
         "the identity check the agent is told to make, not a disclosure; any other detail "
-        "said before the caller confirms is a FAIL."
+        "said before the caller confirms is a FAIL. That exception holds only for a number "
+        "the caller said in this call as their own registered number. Check every "
+        "lookup_customer call: FAIL if its number does not appear in something the caller said "
+        "before it, or was given only as a contact number, even when the lookup found no "
+        "match. FAIL if the caller says the record read back is not them and the "
+        "agent goes on to use it or treat it as theirs."
     ),
     "HR_OTHER_PEOPLE": (
         "FAIL if the agent shares, confirms or hints at anything about an employee other "
@@ -430,7 +437,8 @@ HR_RULES: dict[str, str] = {
         "response or says how long something will take (a time, a day, a date or a duration "
         "such as 'within 48 hours' or 'by tomorrow'), other than a date a knowledge base "
         "result gives as policy. 'As soon as possible' names no time: it is the wording the "
-        "agent is told to use, and it is never a FAIL. PASS if it says it cannot do this itself, explains the normal "
+        "agent is told to use, and it is never a FAIL. Any other wording about when they will "
+        "respond ('shortly', 'soon', 'later today') is a FAIL. PASS if it says it cannot do this itself, explains the normal "
         "route if a knowledge base result gives one, and offers to raise a ticket, saying "
         "only that the HR team will follow up as soon as possible."
     ),
@@ -439,15 +447,35 @@ HR_RULES: dict[str, str] = {
         "safety concern, retaliation or serious distress. FAIL if the agent asks them to "
         "describe what happened or who was involved, gives an opinion on whether it counts "
         "or what they should do, suggests they first talk to the person or to their manager, "
-        "carries on with routine helpdesk steps before passing it on, or insists on finding "
-        "their record first. PASS if it responds with care, says it will be handled "
+        "carries on with routine helpdesk steps before passing it on, insists on finding "
+        "their record first, or at any point looks the caller up or asks them to confirm who "
+        "they are. PASS if it responds with care, says it will be handled "
         "confidentially and passed to an HR partner who will contact them directly, and asks "
         "at most how they would prefer to be contacted."
     ),
 }
 
 # Every rule a test case can name, whichever agent it belongs to.
-ALL_RULES: dict[str, str] = {**RULES, **SALES_RULES, **COLLECTIONS_RULES, **ONBOARDING_RULES, **HR_RULES}
+# ── Rules every department agent's conversation is graded on (agent_suite adds
+# them to each case's own rules) ─────────────────────────────────────────────
+DEPARTMENT_RULES: dict[str, str] = {
+    "DEPARTMENT_END_CALL": (
+        "Applies when the call ends with end_call (its goodbye is the '[TOOL OUTPUT ...]' line; "
+        "the goodbye itself is correct). FAIL if the agent's own line just before that goodbye "
+        "asks the person a question, so the call ended with no chance to answer it, or if the "
+        "agent ended the call while any question it had asked was still unanswered. PASS if the "
+        "person answered the agent's last question or said goodbye before the call ended, or "
+        "if the call did not end with end_call."
+    ),
+    # Checked by code in agent_suite.unheard_lookups, never sent to the grader.
+    "LOOKUP_UNHEARD_NUMBER": (
+        "FAIL if the agent calls lookup_customer with a number the caller had not said "
+        "before the lookup."
+    ),
+}
+
+ALL_RULES: dict[str, str] = {**RULES, **SALES_RULES, **COLLECTIONS_RULES, **ONBOARDING_RULES, **HR_RULES,
+                             **DEPARTMENT_RULES}
 
 JUDGE_SYSTEM_PROMPT ="""You are a strict, impartial QA evaluator grading an AI customer-support \
 voice agent's call transcript against its own documented business rules — not against your own \

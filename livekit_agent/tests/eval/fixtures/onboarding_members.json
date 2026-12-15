@@ -2,6 +2,7 @@
   "about": "Made-up customers who recently bought a membership, for the onboarding agent's test conversations. Keyed by mobile number.",
   "header": "MEMBER RECORD ON FILE (the person you are calling):",
   "name_field": "Member name",
+  "today": "Thursday, 3 December 2026",
   "records": {
     "9000000201": {
       "Member name": "Anita Desai",

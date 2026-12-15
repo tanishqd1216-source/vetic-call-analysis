@@ -679,7 +679,8 @@ class ConfiguredAgent(Agent):
             """Look up the caller's account in the customer database using the registered
             mobile number they just stated. Call this immediately after the caller provides
             their mobile number, BEFORE asking anything else. Pass the number as digits,
-            exactly as the caller said it (e.g. "9876543210")."""
+            exactly as the caller said it. Never call it with a number the caller has not
+            said in this call."""
             log.info("lookup_customer tool invoked with mobile_number: %s", mobile_number)
             return await self._lookup_and_apply(
                 mobile_number,

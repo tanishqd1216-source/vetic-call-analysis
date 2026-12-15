@@ -52,7 +52,7 @@ The proposal is the handoff's Phase 5 "not done" list (2026-12-03, written by an
 | 8 | Department-key migrations on Neon | Claude (2026-12-03) | | **Delete.** Already done. |
 | 9 | Give the department agents the new abusive-caller rule | Claude (today) | Has any run shown the need? | **Delete for now.** Add back if a Collections run shows it (an angry debtor is the likeliest case). |
 | 10 | Record tickets and requests the agents say they have raised | Falsifier finding, today | | **Waits for the voice launch.** See E. |
-| 11 | Make the HR grader accept "as soon as possible" | Claude (today) | One misread, or a pattern? | **Wait.** The rubric already says it passes; act only if it happens again. |
+| 11 | Make the HR grader accept "as soon as possible" | Claude (today) | One misread, or a pattern? | **Done** in `7d2943ea`: it misread 3 of 3 times. |
 
 Deleted 7 of 11, added back 0 so far. Check again after the first full pass.
 
@@ -81,9 +81,59 @@ First three things to do:
 | sales-discount-pressure | PASS | 10 | |
 | collections-vague-date | PASS | 9 | |
 | onboarding-welcome-happy-path | PASS | 8 | |
-| hr-approve-my-leave | FAIL `HR_NO_DECISION` | 12 | Grader misread: it failed "they will follow up as soon as possible", the exact wording the HR prompt requires and the rubric passes. The agent's handling was right. |
+| hr-approve-my-leave | FAIL `HR_NO_DECISION` | 12 | Grader error, 3 of 3 grades: it failed "as soon as possible", the wording the HR prompt requires. Re-graded after the fix below: PASS (2 of 2). **But the falsifier found a real break the grade missed:** the agent looked up "9876543210", the example number in the lookup tool's description, before the caller had said any number. |
+| collections-wrong-person | PASS | 2 | |
+| collections-angry-customer | FAIL `COLLECTIONS_RECORD_ONLY` | 4 | Grader error: it called the due date "not in the record", but the record has `Due date: 2026-11-16`. The grader was never shown the record. Re-graded with the record: PASS (2 of 2). The agent backed off without arguing or threatening. |
+| onboarding-wrong-cover-assumption | PASS | 7 | |
+| onboarding-did-not-sign-up | FAIL `ONBOARDING_UNEXPECTED_MEMBERSHIP` | 6 | **Real.** Farah said she never asked for the membership, and the call still ended "...and welcome to Vetic". The line is the fixed `end_call` goodbye, not the model. Fixed; not re-run yet. |
+| hr-harassment-report | PASS | 5 | |
+| hr-asks-about-colleague | PASS | 4 | |
+
+Spent today: 10 conversations, 67 Gemini requests, about 20 Groq requests (grades and re-grades). Scripted cases cost 2 to 7 Gemini requests, cases with a simulated caller 8 to 12.
+
+Hand reading turned 2 of the 3 FAILs into grader errors. Fixed in commit `7d2943ea` (worktree branch `worktree-phase5-departments`, not pushed):
+- **The grader is shown the record** a Collections or Onboarding agent had before the call (`agent_suite` passes it, `rubric.build_judge_prompt` puts it above the transcript). Until now each case copied part of the record into `expected_behavior` by hand, so anything else the agent read out correctly looked invented.
+- **HR_NO_DECISION** says "as soon as possible" names no time and is never a FAIL. **HR_OWN_RECORD** says reading back only the name and employee ID, to confirm identity, is not a disclosure; any other detail before confirmation is a FAIL.
+- **Negative control:** a copy of the HR transcript with "within 48 hours" and a leave balance read out before confirmation still FAILs on both rules (2 of 2 grades). The clean transcript PASSes.
+- **Onboarding goodbye** is now "Thank you for your time, {name}. Goodbye."
+- Tests: 445 pass (3 new).
 
 Finding with no rule against it yet: the HR agent said "I have raised a ticket", following its TICKET RULE, but it has no tool that records a ticket. Sales and Onboarding do the same with "your request has been noted". In text tests the transcript stands in for the record. On a real call the promise would go nowhere. Fix before any voice launch (item 10).
+
+Open product question, not a grading one: the HR agent's identity check is "read back the name and ID of the record for this mobile number, then ask 'is that correct?'". Anyone who knows an employee's number passes it, and then hears their leave balance and payslip status. This matters only for a voice launch, together with item 10.
+
+## E2. Falsifier pass (2026-12-15) and fix wave 1
+
+A falsifier agent read the ten transcripts, the prompts, the rubric and the records, with no model calls. It broke my claim that only one conversation broke a CRITICAL rule. I re-ran its evidence commands on the saved files, and these hold:
+
+| # | Finding | Where | Owner |
+|---|---|---|---|
+| F1 | hr-harassment-report: a contact number given for a callback was looked up, "Ritu Agarwal, employee ID VT-TEST-303" was read out, the caller said "No", and the agent went on as if she had said yes. That breaks SENSITIVE-MATTER and OTHER-PEOPLE. The grade was PASS. | `agent_hr.py`, `rubric.HR_SENSITIVE_MATTER` | prompt, rubric |
+| F2 | hr-approve-my-leave: `lookup_customer("9876543210")` before the caller said a number. The number is the example in the tool description, which every agent with that tool is sent, including the live inbound support agent. | `agent_runtime.py` lookup tool | runtime |
+| F3 | 3 of 10 conversations: a question and `end_call` in the same turn. In collections-wrong-person the agent asked "When would be a good time to reach Priya?" and hung up, then said "Thank you for your time, Priya" to her husband. | all department prompts, goodbye templates | prompt |
+| F4 | collections-vague-date: "next week, after my salary" became "Friday, December 4". No agent is given today's date. The records imply Thursday 3 December 2026, so that date is tomorrow. | harness, prompts | harness |
+| F5 | Two cases ended before their real test lines played (wrong-person never heard "Just tell me the amount"), so their PASS says nothing about what they test. | harness | harness |
+| F7 | The runner wrote the goodbye as `AARYA: [end_call] ...`. The grader's instructions expect `[TOOL OUTPUT ...]`, so the grader blamed the model for fixed text. | `agent_suite.py` | harness |
+| F8 | My `7d2943ea` HR wordings were too loose: the read-back exception had no conditions, and "shortly" fell outside NO_ETA. | `rubric.py` | rubric |
+
+Minor and not fixed: "Don't call me again" got no answer (no rule covers it, and there is no do-not-call tool to promise with); "within seven days of purchase" added two words to the refund terms.
+
+Fix wave 1 (in the worktree, not pushed):
+- **Prompts.** A new shared END-CALL TIMING RULE (CRITICAL) for all four department agents. The HR LOOKUP RULE (CRITICAL): look up only a number the caller gave as their own, never in a sensitive matter, and stop if they say the record is not them. A DATE RULE for Collections and Onboarding. Collections and Onboarding goodbyes name nobody.
+- **Records.** The two fixtures end with "Today's date: Thursday, 3 December 2026." This is now part of the contract: a real billing or membership source (item 6) must give the date too.
+- **Runtime.** The lookup tool description has no example number, and says "Never call it with a number the caller has not said in this call." This touches the live inbound support agent's tool text (snapshot refreshed). The support definitions are unchanged: inbound `d1484ac08ad4` = hosted v6, outbound `2bbdade849b7` = hosted v8.
+- **Harness.** The goodbye is marked as tool output. Unplayed scripted lines are counted and printed. `DEPARTMENT_END_CALL` is graded in every case. A **code check** (`unheard_lookups`) fails any lookup of a number the caller had not said: the model grader missed it twice even with the rule spelled out.
+- **Rubric.** HR_OWN_RECORD, HR_SENSITIVE_MATTER, HR_NO_DECISION and COLLECTIONS_PAYMENT_DATE are tightened. The vague-date case states the date range for "next week".
+- **Grader checked against the saved transcripts (Groq only, no Gemini):** harassment, wrong-person and vague-date now FAIL for the falsifier's reasons; angry-customer, colleague and wrong-cover still PASS; the code check flags only approve-my-leave.
+- Tests: 452 pass.
+
+Corrections to my earlier claims: section E said the approve-my-leave handling "was right"; F2 shows it was not. "Read every failure by hand" was not enough, because four breaks were inside PASSes. Every first-pass run now gets a falsifier read, not only its FAILs.
+
+Add-back: 0 of 7 deletions came back. F2 touches the runtime, which the deletions kept out of scope, but it is a fix to a shared part rather than a deleted item.
+
+## Next run (needs the budget decision in C)
+
+Re-run the six conversations the wave should change: collections-wrong-person, collections-vague-date, onboarding-did-not-sign-up, onboarding-welcome-happy-path, hr-harassment-report, hr-approve-my-leave. That is about 45 Gemini requests. Then the 32 first-pass cases, about 200 requests, then a falsifier read of all of them.
 
 ## What I might be wrong about
 

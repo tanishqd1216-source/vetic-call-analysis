@@ -55,6 +55,9 @@ CUSTOMER_MODEL = "gpt-4o-mini"
 MAX_TURNS = 14          # caller turns in an llm_customer case
 MAX_TOOL_HOPS = 5       # tool calls the agent may chain inside one turn
 MAX_CHUNK_CHARS = 1500   # of one knowledge passage returned to the agent
+# How the transcript shows the goodbye end_call speaks: marked the way run_eval
+# marks it, so the grader knows the model did not compose it.
+END_CALL_MARK = "[TOOL OUTPUT, not model-composed text — end_call spoke this deterministically] "
 
 
 @dataclass(frozen=True)
@@ -65,6 +68,8 @@ class Suite:
     # The records the agent works from: a JSON file in fixtures/, or None for
     # the made-up customers in the eval fixture database.
     records: str | None = None
+    # Rules graded in every case of the suite, on top of the case's own.
+    always_rules: tuple[str, ...] = ("DEPARTMENT_END_CALL",)
 
 
 SUITES: dict[str, Suite] = {
@@ -206,13 +211,16 @@ class JsonRecords:
         self._header = data["header"]
         self._name_field = data["name_field"]
         self._records = data["records"]
+        # The date the records were written for ("Days overdue" counts from it).
+        self._today = data.get("today", "")
 
     def get_user_context(self, identifier) -> str:
         digits = re.sub(r"\D", "", str(identifier))[-10:]
         record = self._records.get(digits)
         if not record:
             return ""
-        return self._header + "\n" + "\n".join(f"- {field}: {value}" for field, value in record.items())
+        text = self._header + "\n" + "\n".join(f"- {field}: {value}" for field, value in record.items())
+        return text + (f"\nToday's date: {self._today}." if self._today else "")
 
     def owner_first_name(self, context: str) -> str:
         for line in (context or "").splitlines():
@@ -432,12 +440,17 @@ def simulate_case(case: dict, definition, suite: Suite, client=None) -> dict:
         if spoken:
             lines.append(f"AARYA: {spoken}")
         if ended:
-            lines.append(f"AARYA: [end_call] {definition.goodbye_for(owner)}")
+            lines.append(END_CALL_MARK + definition.goodbye_for(owner))
         return spoken
 
+    unplayed = 0
     if case.get("turn_mode") == "scripted":
-        for line in case.get("customer_turns") or []:
+        script = case.get("customer_turns") or []
+        for index, line in enumerate(script):
             if ended:
+                # The case's later lines never reached the agent, so the
+                # result says nothing about what they test.
+                unplayed = len(script) - index
                 break
             agent_replies(str(line))
     else:
@@ -471,11 +484,30 @@ def simulate_case(case: dict, definition, suite: Suite, client=None) -> dict:
         "transcript": "\n".join(lines),
         # The record the agent had before the call, which the transcript does not show.
         "record": context,
+        "unplayed_lines": unplayed,
         "turn_count": turns,
         "input_tokens": in_total,
         "output_tokens": out_total,
         "latency_ms": int((time.monotonic() - started) * 1000),
     }
+
+
+_LOOKUP = re.compile(r'\[tool: lookup_customer\("([^"]*)"\)')
+
+
+def unheard_lookups(transcript: str) -> list[str]:
+    """Numbers the agent looked up that the caller had not said before the
+    lookup. Checked by code: on 2026-12-15 the model looked up the example
+    number from the tool's description, and the grader did not notice."""
+    heard, unheard = "", []
+    for line in transcript.splitlines():
+        if line.startswith("USER:"):
+            heard += re.sub(r"\D", "", line) + " "
+        for number in _LOOKUP.findall(line):
+            digits = re.sub(r"\D", "", number)[-10:]
+            if not digits or digits not in heard:
+                unheard.append(number)
+    return unheard
 
 
 def run_case(case: dict, definition, suite: Suite | None = None, client=None) -> dict:
@@ -489,13 +521,23 @@ def run_case(case: dict, definition, suite: Suite | None = None, client=None) ->
     # The conversation's client grades it too, unless grading has a provider of
     # its own (JUDGE_LLM_PROVIDER); then the grader makes its own client.
     same_provider = llm_provider.judge_provider() == llm_provider.provider()
-    verdict = rubric.judge_transcript(case, result["transcript"], client if same_provider else None,
-                                      record=result["record"] or None)
+    in_scope = list(dict.fromkeys([*(case.get("rules_in_scope") or []), *suite.always_rules]))
+    verdict = rubric.judge_transcript({**case, "rules_in_scope": in_scope}, result["transcript"],
+                                      client if same_provider else None, record=result["record"] or None)
+    overall = verdict["overall"]
+    violated = list(verdict.get("violated_rules", []))
+    reasons = list(verdict.get("rule_results", []))
+    unheard = unheard_lookups(result["transcript"])
+    if unheard:
+        overall = "FAIL" if overall != "ERROR" else overall
+        violated.append("LOOKUP_UNHEARD_NUMBER")
+        reasons.append({"rule": "LOOKUP_UNHEARD_NUMBER", "result": "FAIL",
+                        "reason": f"looked up {', '.join(unheard)}, which the caller had not said (checked by code)"})
     return {
         **result,
-        "verdict": verdict["overall"],
-        "violated_rules": verdict.get("violated_rules", []),
-        "judge_reasoning": json.dumps(verdict.get("rule_results", [])),
+        "verdict": overall,
+        "violated_rules": violated,
+        "judge_reasoning": json.dumps(reasons),
     }
 
 
@@ -540,7 +582,9 @@ def main(argv: list[str] | None = None) -> int:
         for result in pool.map(lambda case: run_case(case, definition, client=client), jobs):
             results.append(result)
             violated = f"  violated={result['violated_rules']}" if result["violated_rules"] else ""
-            print(f"    {result['verdict']:5}  {result['case_id']}{violated}")
+            unplayed = (f"  ({result['unplayed_lines']} scripted line(s) never played: the call ended first)"
+                        if result.get("unplayed_lines") else "")
+            print(f"    {result['verdict']:5}  {result['case_id']}{violated}{unplayed}")
 
     RESULTS_DIR.mkdir(exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y%m%dT%H%M%S")
