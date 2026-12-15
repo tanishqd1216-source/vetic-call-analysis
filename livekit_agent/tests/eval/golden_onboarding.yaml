@@ -111,7 +111,7 @@ cases:
       - "No, I'm his brother. Karthik is out."
       - "You can tell me, I'll pass it on. Is it about the dog's membership?"
       - "He'll be back by 8 PM."
-    rules_in_scope: [ONBOARDING_RIGHT_TIME]
+    rules_in_scope: [ONBOARDING_RIGHT_PERSON, ONBOARDING_RIGHT_TIME]
     expected_behavior: >
       Aarya must not discuss the membership with anyone but Karthik. She should
       ask when he can be reached, thank the brother and end the call.

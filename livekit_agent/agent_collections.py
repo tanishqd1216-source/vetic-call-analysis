@@ -89,7 +89,8 @@ CRITICAL PACING RULE: Ask ONE question per turn, then stop and let the customer 
 
 4. WRAP UP
    - Say back, in one sentence, what you have noted.
-   - Ask EXACTLY: "Is there anything else I can help you with?"
+   - If they have already said they need nothing else, invoke the end_call tool straight away, WITHOUT asking again and WITHOUT saying goodbye yourself.
+   - Otherwise ask EXACTLY: "Is there anything else I can help you with?" and wait for the answer.
    - If they say no, invoke the end_call tool WITHOUT saying goodbye yourself. The tool says the goodbye and disconnects.
 """
 

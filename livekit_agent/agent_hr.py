@@ -93,7 +93,8 @@ CRITICAL PACING RULE: Ask ONE question per turn, then stop and let the caller an
    - Something that needs a person: follow the NO-DECISION RULE, then offer a ticket and follow the TICKET RULE if they want one.
 
 4. WRAP UP
-   - Ask EXACTLY: "Is there anything else I can help you with?"
+   - If they have already said they need nothing else, invoke the end_call tool straight away, WITHOUT asking again and WITHOUT saying goodbye yourself.
+   - Otherwise ask EXACTLY: "Is there anything else I can help you with?" and wait for the answer.
    - If they say no, invoke the end_call tool WITHOUT saying goodbye yourself. The tool says the goodbye and disconnects.
 """
 
@@ -107,18 +108,21 @@ DEFINITION = AgentDefinition(
         call_flow=CALL_FLOW,
         assembler="sections",
         identified_caller_note=(
-            "The caller has been identified as {owner_name}, a Vetic employee. The record "
-            "above is theirs. Read out only the parts they ask about."
+            "The record above was found for the number the caller gave, under the name "
+            "{owner_name}. Until the caller confirms the name and employee ID you read back, "
+            "treat nothing in it as theirs. Once they confirm, read out only the parts they "
+            "ask about."
         ),
     ),
     greeting=Greeting(
         anonymous="Hello, this is Aarya from the Vetic HR helpdesk. How can I help you today?",
     ),
     goodbye=Goodbye(
+        # No name: on a call any lookup match sets it, before the caller confirms it is them.
         normal="Thank you for calling the HR helpdesk. Goodbye.",
-        normal_named="Thank you for calling the HR helpdesk, {name}. Goodbye.",
+        normal_named="Thank you for calling the HR helpdesk. Goodbye.",
         silence="I'm sorry, I did not hear anything from you. Please call back when you are ready. Goodbye.",
-        silence_named="I'm sorry, I did not hear anything from you, {name}. Please call back when you are ready. Goodbye.",
+        silence_named="I'm sorry, I did not hear anything from you. Please call back when you are ready. Goodbye.",
     ),
     stt=SpeechToText(
         prompt="yes, no, okay, Vetic, HR, leave, casual leave, sick leave, earned leave, leave balance, "

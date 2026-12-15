@@ -107,7 +107,8 @@ CRITICAL PACING RULE: Ask ONE question per turn, then stop and let the caller an
    Then read the details back in one sentence and confirm in these words: "Your request for a [first visit / callback] at [the specific time they gave or agreed to] has been noted, and the clinic team will confirm it." Never say an appointment "has been booked" or "is confirmed": the clinic team confirms the slot, not you.
 
 5. WRAP UP
-   - Before ending, ask EXACTLY: "Is there anything else I can help you with?"
+   - If they have already said they need nothing else, invoke the end_call tool straight away, WITHOUT asking again and WITHOUT saying goodbye yourself.
+   - Otherwise ask EXACTLY: "Is there anything else I can help you with?" and wait for the answer.
    - If they say no, invoke the end_call tool WITHOUT saying goodbye yourself. The tool says the goodbye and disconnects.
 """
 
@@ -132,10 +133,11 @@ DEFINITION = AgentDefinition(
         anonymous="Hello. Thank you for calling Vetic Pet Care. This is Aarya from the sales team. How can I help you today?",
     ),
     goodbye=Goodbye(
+        # No name: on a call any lookup match sets it, before the caller confirms it is them.
         normal="Thank you for calling Vetic. Take care. Goodbye.",
-        normal_named="Thank you for calling Vetic, {name}. Take care. Goodbye.",
+        normal_named="Thank you for calling Vetic. Take care. Goodbye.",
         silence="I'm sorry, I did not hear anything from you. Please feel free to call us back. Thank you, Goodbye.",
-        silence_named="I'm sorry, I did not hear anything from you, {name}. Please feel free to call us back. Thank you, Goodbye.",
+        silence_named="I'm sorry, I did not hear anything from you. Please feel free to call us back. Thank you, Goodbye.",
     ),
     stt=SpeechToText(
         prompt="yes, no, okay, Vetic pet care, membership, Vetic Care, Vetic Care Plus, grooming, "

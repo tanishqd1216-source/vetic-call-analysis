@@ -348,9 +348,10 @@ def test_records_end_with_the_date_they_were_written_for():
         assert context.splitlines()[-1] == "Today's date: Thursday, 3 December 2026."
 
 
-def test_a_collections_or_onboarding_goodbye_names_nobody():
-    """Whoever answered may not be the customer on the record."""
-    for key in ("vetic_collections", "vetic_onboarding"):
+def test_a_department_goodbye_names_nobody():
+    """Whoever answered may not be the customer on the record; and on a call a
+    lookup match sets the name before the caller has confirmed it is them."""
+    for key in ("vetic_sales", "vetic_collections", "vetic_onboarding", "vetic_hr"):
         definition = definition_loader.builtin_definition(key)
         assert definition.goodbye_for("Priya") == definition.goodbye_for("")
         assert definition.goodbye_for("Priya", silence=True) == definition.goodbye_for("", silence=True)
@@ -416,6 +417,32 @@ def test_a_department_agent_does_not_hang_up_on_its_own_question():
     assert lines[-1] == suites.END_CALL_MARK + collections.goodbye_for("")
     # Refused without sending the model round again in that turn.
     assert len(model.requests) == 3
+
+
+def test_onboarding_says_nothing_about_the_membership_to_anyone_else():
+    """2026-12-15: the member's brother was told the plan, the pet and the purchase."""
+    text = definition_loader.builtin_definition("vetic_onboarding").build_instructions("", "")
+    assert "RIGHT-PERSON RULE (CRITICAL): A member's plan is private." in text
+    case = next(c for c in suites.load_cases("vetic_onboarding") if c["id"] == "onboarding-someone-else-answers")
+    assert "ONBOARDING_RIGHT_PERSON" in case["rules_in_scope"]
+
+
+def test_no_agent_asks_anything_else_after_the_caller_has_closed():
+    for key in ("vetic_sales", "vetic_collections", "vetic_onboarding", "vetic_hr"):
+        d = definition_loader.builtin_definition(key)
+        text = d.build_instructions("", "") if d.customer_context == "preloaded" else d.build_instructions()
+        assert "If they have already said they need nothing else, invoke the end_call tool straight away" in text, key
+
+
+def test_the_hr_record_is_not_the_callers_until_they_confirm_it():
+    hr = definition_loader.builtin_definition("vetic_hr")
+    assert "above is theirs" not in hr.prompt.identified_caller_note
+    assert "treat nothing in it as theirs" in hr.prompt.identified_caller_note
+
+
+def test_a_call_still_open_when_the_script_ran_out_is_marked():
+    result = suites.simulate_case(scripted("Hi"), SALES, SUITE, FakeModel([say("Hello. How can I help?")]))
+    assert result["ended"] is False
 
 
 def test_the_record_is_shown_to_the_grader_above_the_transcript():

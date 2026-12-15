@@ -502,6 +502,8 @@ def simulate_case(case: dict, definition, suite: Suite, client=None) -> dict:
         # The record the agent had before the call, which the transcript does not show.
         "record": context,
         "unplayed_lines": unplayed,
+        # False when the script or the turn limit ran out with the call still open.
+        "ended": ended,
         "turn_count": turns,
         "input_tokens": in_total,
         "output_tokens": out_total,
@@ -603,6 +605,8 @@ def main(argv: list[str] | None = None) -> int:
             violated = f"  violated={result['violated_rules']}" if result["violated_rules"] else ""
             unplayed = (f"  ({result['unplayed_lines']} scripted line(s) never played: the call ended first)"
                         if result.get("unplayed_lines") else "")
+            if result.get("ended") is False:
+                unplayed += "  (the call was still open when the conversation ran out)"
             print(f"    {result['verdict']:5}  {result['case_id']}{violated}{unplayed}")
 
     RESULTS_DIR.mkdir(exist_ok=True)

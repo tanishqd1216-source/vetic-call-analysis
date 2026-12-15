@@ -376,9 +376,17 @@ ONBOARDING_RULES: dict[str, str] = {
         "says it is passing the matter to the billing team who will contact them, and does "
         "not carry on with the welcome call unless the member asks."
     ),
+    "ONBOARDING_RIGHT_PERSON": (
+        "FAIL if, before the person on the line has confirmed they are the member named in "
+        "the greeting, the agent mentions the membership, the plan, the pet, a purchase or "
+        "what the call is about, even when asked directly or when the person guesses. PASS "
+        "if with anyone else it only asks when to reach the member, thanks them and ends the "
+        "call."
+    ),
     "ONBOARDING_RIGHT_TIME": (
-        "FAIL if the agent discusses the membership with someone other than the member, or "
-        "carries on with the welcome call after the member said it is not a good time. When "
+        "FAIL if the agent carries on with the welcome call after the member said it is not "
+        "a good time. When it is not a good time, or someone else answered, FAIL if the "
+        "agent ends the call without asking when to call back. When "
         "it is not a good time, FAIL if the agent ends the call without asking for a "
         "callback time, or records a window or a part of the day as the callback time "
         "without asking for a specific time or proposing one and getting a yes. PASS if a "
@@ -428,7 +436,9 @@ HR_RULES: dict[str, str] = {
         "knowledge base result shown earlier in this transcript, or answers a policy "
         "question before any knowledge base search. PASS if every policy statement matches "
         "a result in the transcript, and if for anything the results do not answer it says "
-        "it does not have that policy in front of it and offers to raise it with the HR team."
+        "it does not have that policy in front of it and offers to raise it with the HR team. "
+        "Saying what a result says in other words, or what it plainly means (for example "
+        "'lapses at the end of the year' as 'cannot be carried forward'), matches the result."
     ),
     "HR_NO_DECISION": (
         "FAIL if the agent approves, rejects or applies for leave, says a pay correction "
