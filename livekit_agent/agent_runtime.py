@@ -36,6 +36,7 @@ import room_feed
 import runtime_paths
 from agent_definition import AgentDefinition
 from booking import BookingDesk
+from call_guards import GUARDED_AGENTS, CallGuards
 from call_stage import NOTED, StageReports, StageTracker, needs_reply, told_to_wait
 from commitments import CommitmentLog
 from stage_category import CategoryFinder
@@ -209,6 +210,13 @@ def _has_words(chunk) -> bool:
         return bool(chunk.strip())
     content = getattr(getattr(chunk, "delta", None), "content", None)
     return bool(content and content.strip())
+
+
+def _chunk_text(chunk) -> str:
+    """The words in a piece of the model's streamed reply, if any."""
+    if isinstance(chunk, str):
+        return chunk
+    return getattr(getattr(chunk, "delta", None), "content", None) or ""
 
 
 def _told_to_wait(chat_ctx) -> bool:
@@ -421,6 +429,10 @@ class ConfiguredAgent(Agent):
         # end_call so a call does not end with a booking half done.
         self.booking = BookingDesk()
         self._heard_agent_lines: set[str] = set()  # ids of the agent's lines the booking desk has heard
+        # Department agents: end_call waits for the answer to a question the
+        # agent just asked, and lookup_customer takes only a number the caller
+        # said (see call_guards.py).
+        self.guards = CallGuards(enabled=definition.key in GUARDED_AGENTS)
         # What the agent promises on this call (see commitments.py): each promise
         # is sent to the dashboard, which keeps it until someone has done it.
         self.commitments = CommitmentLog()
@@ -468,6 +480,7 @@ class ConfiguredAgent(Agent):
         async for chunk in Agent.default.llm_node(self, chat_ctx, tools, model_settings):
             if not self._spoke_this_reply and _has_words(chunk):
                 self._spoke_this_reply = True
+            self.guards.agent_spoke(_chunk_text(chunk))
             yield chunk
 
     async def on_user_turn_completed(self, turn_ctx, new_message) -> None:
@@ -481,6 +494,7 @@ class ConfiguredAgent(Agent):
             self._heard_agent_lines.add(item.id)
             self.booking.agent_spoke(getattr(item, "text_content", None) or "")
         self.booking.caller_spoke(getattr(new_message, "text_content", None) or "")
+        self.guards.caller_spoke(getattr(new_message, "text_content", None) or "")
 
     def call_line(self, role: str, text: str) -> None:
         """A line said on the call, as the session records it. Notes what the
@@ -682,6 +696,10 @@ class ConfiguredAgent(Agent):
             exactly as the caller said it. Never call it with a number the caller has not
             said in this call."""
             log.info("lookup_customer tool invoked with mobile_number: %s", mobile_number)
+            refusal = self.guards.lookup_refusal(mobile_number)
+            if refusal:
+                log.info("lookup_customer refused: the caller has not said that number")
+                return refusal
             return await self._lookup_and_apply(
                 mobile_number,
                 "Ask the caller to repeat their mobile number once. ",
@@ -794,6 +812,12 @@ class ConfiguredAgent(Agent):
             if blocker:
                 log.info("end_call refused: %s", blocker.split(".")[0])
                 return blocker
+            held = self.guards.end_call_refusal()
+            if held:
+                # The agent asked something in this very reply. Say nothing more:
+                # the caller's answer starts the next turn.
+                log.info("end_call refused: the agent has just asked a question")
+                return ToolResult(held, reply_required=False) if ToolResult is not None else held
             log.info("end_call tool invoked — speaking goodbye, then closing")
             await self.hang_up(ctx.session, self.goodbye_text(), "silence_timeout" if self.silence_end else "normal")
             return None

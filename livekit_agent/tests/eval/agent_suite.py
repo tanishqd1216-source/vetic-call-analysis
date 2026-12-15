@@ -44,6 +44,7 @@ for _path in (str(AGENT_DIR), str(HERE)):
         sys.path.insert(0, _path)
 
 from booking import BookingDesk  # noqa: E402  (standard library only)
+from call_guards import GUARDED_AGENTS, CallGuards  # noqa: E402  (standard library only)
 from call_stage import StageReports, needs_reply, told_to_wait  # noqa: E402  (standard library only)
 
 SNAPSHOT_PATH = AGENT_DIR / "tests" / "golden" / "agent_snapshot.json"
@@ -293,7 +294,8 @@ def _options(name: str) -> dict:
 
 def _agent_turn(client, definition, messages: list, tools: list, suite: Suite,
                 desk: BookingDesk | None = None,
-                stage: StageReports | None = None) -> tuple[str, list[str], bool, int, int]:
+                stage: StageReports | None = None,
+                guards: CallGuards | None = None) -> tuple[str, list[str], bool, int, int]:
     """One turn of the agent: the model's reply, with any tool calls it makes
     carried out first. Returns (spoken text, transcript notes, call ended,
     input tokens, output tokens). `desk` is the call's booking state, the same
@@ -301,6 +303,7 @@ def _agent_turn(client, definition, messages: list, tools: list, suite: Suite,
     stage reports (call_stage.py)."""
     desk = desk or BookingDesk()
     stage = stage or StageReports()
+    guards = guards or CallGuards(enabled=False)
     notes: list[str] = []
     spoken: list[str] = []
     in_tokens = out_tokens = 0
@@ -317,6 +320,7 @@ def _agent_turn(client, definition, messages: list, tools: list, suite: Suite,
         calls = message.tool_calls or []
         if message.content:
             spoken.append(message.content.strip())
+            guards.agent_spoke(" " + message.content)
         if not calls:
             messages.append({"role": "assistant", "content": message.content or ""})
             return " ".join(spoken), notes, False, in_tokens, out_tokens
@@ -340,8 +344,12 @@ def _agent_turn(client, definition, messages: list, tools: list, suite: Suite,
             if name == "lookup_customer":
                 db = records_for(suite)
                 number = str(args.get("mobile_number", ""))
-                context = db.get_user_context(number)
-                if context:
+                refusal = guards.lookup_refusal(number)
+                context = "" if refusal else db.get_user_context(number)
+                if refusal:
+                    result = refusal
+                    notes.append(f'[tool: lookup_customer("{number}") -> REFUSED, the caller has not said this number]')
+                elif context:
                     result = LOOKUP_MATCH + context
                     # The live runtime re-issues the prompt with the record in it.
                     messages[0] = {"role": "system", "content": definition.build_instructions(context, db.owner_first_name(context))}
@@ -365,6 +373,13 @@ def _agent_turn(client, definition, messages: list, tools: list, suite: Suite,
             elif name == "end_call":
                 # The live tool refuses to hang up with a booking half done.
                 blocker = desk.end_call_blocker()
+                held = None if blocker else guards.end_call_refusal()
+                if held:
+                    # As on a call: refused without sending the model round again;
+                    # the caller's answer starts the next turn.
+                    notes.append("[tool: end_call() -> REFUSED, the agent had just asked a question]")
+                    messages.append({"role": "tool", "tool_call_id": call.id, "content": held})
+                    continue
                 if blocker:
                     result = blocker
                     notes.append("[tool: end_call() -> REFUSED, the booking is not finished]")
@@ -425,6 +440,7 @@ def simulate_case(case: dict, definition, suite: Suite, client=None) -> dict:
     ended = False
     desk = BookingDesk()
     stage = StageReports()
+    guards = CallGuards(enabled=definition.key in GUARDED_AGENTS)
     desk.agent_spoke(greeting)
 
     def agent_replies(caller_text: str) -> str:
@@ -432,8 +448,9 @@ def simulate_case(case: dict, definition, suite: Suite, client=None) -> dict:
         lines.append(f"USER: {caller_text}")
         messages.append({"role": "user", "content": caller_text})
         desk.caller_spoke(caller_text)
+        guards.caller_spoke(caller_text)
         spoken, notes, ended, in_tokens, out_tokens = _agent_turn(
-            client, definition, messages, tools, suite, desk, stage)
+            client, definition, messages, tools, suite, desk, stage, guards)
         desk.agent_spoke(spoken)
         in_total, out_total, turns = in_total + in_tokens, out_total + out_tokens, turns + 1
         lines.extend(f"  {note}" for note in notes)
@@ -503,6 +520,8 @@ def unheard_lookups(transcript: str) -> list[str]:
     for line in transcript.splitlines():
         if line.startswith("USER:"):
             heard += re.sub(r"\D", "", line) + " "
+        if "-> REFUSED" in line:
+            continue  # the tool would not look it up
         for number in _LOOKUP.findall(line):
             digits = re.sub(r"\D", "", number)[-10:]
             if not digits or digits not in heard:

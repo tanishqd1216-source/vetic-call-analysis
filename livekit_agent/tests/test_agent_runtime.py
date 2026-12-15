@@ -600,6 +600,74 @@ def test_the_call_does_not_end_with_a_booking_half_done(effects):
     assert [e[0] for e in effects] == ["event", "event", "say", "playout_done", "delete_room"]
 
 
+def test_a_department_agent_does_not_hang_up_on_its_own_question(effects):
+    """The model asked "Is there anything else I can help you with?" and called
+    end_call in the same reply (2026-12-15 test conversations). On a department
+    agent the tool refuses quietly, twice at most a call."""
+    import definition_loader
+    agent = agent_runtime.ConfiguredAgent(definition_loader.builtin_definition("vetic_collections"), "prompt", "hello")
+    ctx = types.SimpleNamespace(session=FakeSession(effects))
+    caller_speaks(agent)
+    agent.guards.agent_spoke("I have noted that. Is there anything else ")
+    agent.guards.agent_spoke("I can help you with?")
+    answer = asyncio.run(tool(agent, "end_call")(ctx))
+    assert isinstance(answer, agent_runtime.ToolResult)
+    assert answer.output.startswith("NOT ENDED:") and answer.reply_required is False
+    assert effects == []  # nothing said, nothing reported, the room is still open
+
+    caller_speaks(agent)  # "No, that's all."
+    assert asyncio.run(tool(agent, "end_call")(ctx)) is None
+    assert "delete_room" in [e[0] for e in effects]
+
+
+def test_the_streamed_reply_is_what_the_question_hold_checks(effects, monkeypatch):
+    import definition_loader
+    agent = agent_runtime.ConfiguredAgent(definition_loader.builtin_definition("vetic_onboarding"), "prompt", "hello")
+    ctx = types.SimpleNamespace(session=FakeSession(effects))
+    caller_speaks(agent)  # "He'll be back by 8 PM."
+    run_llm_node(agent, monkeypatch, [chunk("Shall I note 8 PM this evening "), chunk("for a call with Karthik?"),
+                                      chunk(tool_calls=["end_call"])])
+    assert asyncio.run(tool(agent, "end_call")(ctx)).output.startswith("NOT ENDED:")
+    caller_speaks(agent)  # "Yes."
+    run_llm_node(agent, monkeypatch, [chunk("I have noted 8 PM this evening."), chunk(tool_calls=["end_call"])])
+    assert asyncio.run(tool(agent, "end_call")(ctx)) is None
+
+
+def test_the_question_hold_never_keeps_a_call_open_for_ever(effects):
+    import definition_loader
+    agent = agent_runtime.ConfiguredAgent(definition_loader.builtin_definition("vetic_hr"), "prompt", "hello")
+    ctx = types.SimpleNamespace(session=FakeSession(effects))
+    for _ in range(2):
+        caller_speaks(agent)
+        agent.guards.agent_spoke("Is there anything else?")
+        assert asyncio.run(tool(agent, "end_call")(ctx)).output.startswith("NOT ENDED:")
+    caller_speaks(agent)
+    agent.guards.agent_spoke("Is there anything else?")
+    assert asyncio.run(tool(agent, "end_call")(ctx)) is None
+
+
+def test_the_support_agents_hang_up_as_before(effects):
+    """The guards are for the department agents until the support agents' own
+    test sets have run with them."""
+    agent = agent_runtime.ConfiguredAgent(INBOUND, "prompt", "hello")
+    ctx = types.SimpleNamespace(session=FakeSession(effects))
+    caller_speaks(agent)
+    agent.guards.agent_spoke("Is there anything else I can help you with?")
+    assert asyncio.run(tool(agent, "end_call")(ctx)) is None
+    assert agent.guards.lookup_refusal("9876543210") is None
+
+
+def test_a_department_agent_looks_up_only_a_number_the_caller_said(effects, customer_db):
+    import definition_loader
+    agent = agent_runtime.ConfiguredAgent(definition_loader.builtin_definition("vetic_hr"), "prompt", "hello")
+    lookup = tool(agent, "lookup_customer")
+    asyncio.run(agent.on_user_turn_completed(None, types.SimpleNamespace(text_content="My salary is 2000 short.")))
+    assert asyncio.run(lookup(mobile_number="2000")).startswith("NOT LOOKED UP:")
+    assert asyncio.run(lookup(mobile_number="9876543210")).startswith("NOT LOOKED UP:")
+    asyncio.run(agent.on_user_turn_completed(None, types.SimpleNamespace(text_content="It's 98765 43210.")))
+    assert asyncio.run(lookup(mobile_number="9876543210")).startswith("MATCH FOUND.")
+
+
 def test_the_booking_desk_hears_the_call_and_refuses_a_time_the_caller_never_agreed_to():
     """The live call of 2026-12-05, as the runtime sees it: each time the caller
     finishes speaking it is given the conversation so far and the new line."""

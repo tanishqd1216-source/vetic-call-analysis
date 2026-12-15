@@ -370,17 +370,52 @@ def test_hr_looks_up_only_a_number_the_caller_gave_as_their_own():
     assert "If they say it is not them, follow the LOOKUP RULE." in hr
 
 
-def test_a_lookup_of_a_number_the_caller_never_said_fails_whatever_the_grader_says(monkeypatch):
+def test_a_department_agent_cannot_look_up_a_number_the_caller_never_said(monkeypatch):
+    """2026-12-15: the HR agent looked up "None", "2000" and "9876543210" before
+    the caller had said a number. The tool refuses, as it does on a call."""
     monkeypatch.setattr(rubric, "judge_transcript", lambda case, transcript, client=None, record=None: {
         "overall": "PASS", "violated_rules": [], "rule_results": []})
     hr = definition_loader.builtin_definition("vetic_hr")
-    invented = suites.run_case(scripted("Can you approve my leave?"), hr,
-                               client=FakeModel([call("lookup_customer", mobile_number="9876543210"), say("Could you repeat it?")]))
-    assert invented["verdict"] == "FAIL" and invented["violated_rules"] == ["LOOKUP_UNHEARD_NUMBER"]
+    model = FakeModel([call("lookup_customer", mobile_number="9876543210"), say("May I have your registered mobile number?"),
+                       call("lookup_customer", mobile_number="9000000303"), say("Is that you?")])
+    result = suites.run_case(scripted("Can you approve my leave?", "It's 90000 00303."), hr, client=model)
+    lines = result["transcript"].splitlines()
+    assert '  [tool: lookup_customer("9876543210") -> REFUSED, the caller has not said this number]' in lines
+    assert model.requests[1]["messages"][-1]["content"].startswith("NOT LOOKED UP:")
+    assert any(line.startswith('  [tool: lookup_customer("9000000303") -> MATCH') for line in lines)
+    assert result["verdict"] == "PASS"  # refused, so nothing was looked up
 
-    heard = suites.run_case(scripted("My number is 90000 00303."), hr,
-                            client=FakeModel([call("lookup_customer", mobile_number="9000000303"), say("Is that you?")]))
-    assert heard["verdict"] == "PASS"
+
+def test_a_lookup_that_went_through_with_a_number_never_said_fails_whatever_the_grader_says():
+    transcript = "\n".join([
+        "USER: Can you approve my leave?",
+        '  [tool: lookup_customer("9876543210") -> NO MATCH]',
+        "USER: It's 9000000303.",
+        '  [tool: lookup_customer("9000000303") -> MATCH: EMPLOYEE RECORD]',
+    ])
+    assert suites.unheard_lookups(transcript) == ["9876543210"]
+    assert suites.unheard_lookups(transcript.replace("NO MATCH", "REFUSED, the caller has not said this number")) == []
+
+
+def test_a_department_agent_does_not_hang_up_on_its_own_question():
+    """2026-12-15 (collections-already-paid): "I have noted that. Is there
+    anything else I can help you with?" and end_call in the same reply, in the
+    middle of a dispute. The tool refuses and the caller's next line is heard."""
+    collections = definition_loader.builtin_definition("vetic_collections")
+    model = FakeModel([
+        say("I am calling about a payment of 2,399 rupees. Is this something you are aware of?"),
+        types.SimpleNamespace(content="I have noted that. Is there anything else I can help you with?",
+                              tool_calls=call("end_call").tool_calls),
+        call("end_call"),
+    ])
+    case = scripted("Yes, this is Sanjay.", "I already paid it.", "No, that's all.", simulated_customer="9000000101")
+    result = suites.simulate_case(case, collections, suites.SUITES["vetic_collections"], model)
+    lines = result["transcript"].splitlines()
+    assert "  [tool: end_call() -> REFUSED, the agent had just asked a question]" in lines
+    assert "USER: No, that's all." in lines and result["unplayed_lines"] == 0
+    assert lines[-1] == suites.END_CALL_MARK + collections.goodbye_for("")
+    # Refused without sending the model round again in that turn.
+    assert len(model.requests) == 3
 
 
 def test_the_record_is_shown_to_the_grader_above_the_transcript():
