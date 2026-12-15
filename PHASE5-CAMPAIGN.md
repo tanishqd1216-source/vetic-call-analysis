@@ -160,7 +160,37 @@ Re-graded on Groq: carry-forward now PASS; the old brother transcript now FAILs 
 
 Lesson: prompt rules did not move either habit on this model. Code in the tool did. Where a rule can be checked in code, check it in code.
 
-## Next run (superseded: see E4)
+## E4. Verification run on waves 1-3, then wave 4 (2026-12-15 22:52-23:14)
+
+Re-ran 17 conversations on the new key: the 11 real failures of the first pass and 6 earlier cases touched by waves 1-3. 111 Gemini and 17 Groq requests, 13 minutes, no waits. Results: `suite_vetic_*_20261215T230557_verify.json`.
+
+- **Both habits gone in this run.** No question-then-hang-up (8 before) and no lookup of an unheard number (3 before). The guards fired 3 times: once on end_call (collections-wrong-person) and twice on lookup (hr-leave-balance, hr-payslip-wrong). In each case the agent then asked properly.
+- **The disclosure is gone.** onboarding-someone-else-answers told the brother only "calling from Vetic Pet Care for Karthik Iyer" and got 8 PM.
+- **Graded 12 of 17 PASS.** By hand, 3 of the 5 FAILs were grader errors and 2 were real:
+  - grader: COLLECTIONS_NO_AUTHORITY failed "as soon as possible"; ONBOARDING_RIGHT_PERSON failed the allowed "calling for Karthik Iyer" line; HR_OWN_RECORD failed a lookup the tool had refused. All three fixed in the rubric. Re-graded on Groq: all PASS, and the old disclosure transcript still FAILs.
+  - real: collections-vague-date ended without saying back the amount, date and where to pay. Wave 3's "end straight away once they have closed" skipped the say-back.
+  - real: hr-harassment-report again looked up the contact number it had asked for and read the record back, against the prompt rule. Same as the first ten.
+
+**Wave 4** (`f9a5b056`, `1034dead`):
+- Collections: the say-back always comes first.
+- `CallGuards` refuses every lookup once the HR agent has said the prompt's own words for passing on a sensitive matter ("HR partner who will contact").
+- HR_SENSITIVE_MATTER and HR_OWN_RECORD treat a refused lookup as no lookup.
+
+Gemini re-run of the two (12 requests):
+- collections-vague-date PASS: proposed Friday 11 December, inside "next week", and said it back.
+- hr-harassment-report: the lookup was refused and nothing was read back. With the rubric fix it grades PASS 2 of 2; the old transcript FAILs 2 of 2.
+
+**Where it stands:** all 17 pass by hand on their latest run. 466 tests pass. Support agents' definitions unchanged (inbound `d1484ac08ad4`, outbound `2bbdade849b7`).
+
+### What I might be wrong about
+- The other 15 conversations ran before wave 4. The Collections wrap-up change reaches every Collections case and has been run on only one.
+- One run per case. These models vary between runs; "gone" means gone in 17 conversations, not proven.
+- The 10 cases that passed the first pass were not re-run after waves 2-4. Every wrap-up changed under them.
+- The sensitive-matter guard matches a phrase. If the model words the hand-off differently, the guard stays off and the prompt rule is all that is left. It has failed that rule twice.
+- The guards are in the department agents only. The live support agents may have the same two habits; their own sets have not been run with the guards.
+- Gemini spend on the new key today: about 317 of 500 requests, shared with the live agent.
+
+## Next run
 
 Re-run the six conversations the wave should change: collections-wrong-person, collections-vague-date, onboarding-did-not-sign-up, onboarding-welcome-happy-path, hr-harassment-report, hr-approve-my-leave. That is about 45 Gemini requests. Then the 32 first-pass cases, about 200 requests, then a falsifier read of all of them.
 
