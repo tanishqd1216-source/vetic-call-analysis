@@ -13,7 +13,7 @@ Manager: Claude (this session). Started 2026-12-15.
 
 ## Mission and success test (proposed by the manager, open to questioning)
 
-Each of the four department agents keeps its CRITICAL rules in test conversations on the model the product runs on (`gemini-3.5-flash-lite`, the `llm_provider` default; `.env` sets no override). Concretely: every case in `golden_sales.yaml`, `golden_collections.yaml`, `golden_onboarding.yaml` and `golden_hr.yaml` passes, every failure has been read by hand, and a falsifier pass over the transcripts finds no broken CRITICAL rule that the grader passed.
+Each of the four department agents keeps its CRITICAL rules in test conversations on the model the product runs on (`gemini-3.1-flash-lite`, set by `GEMINI_LLM_MODEL` in the agent's `.env`; the code default is `gemini-3.5-flash-lite`). Concretely: every case in `golden_sales.yaml`, `golden_collections.yaml`, `golden_onboarding.yaml` and `golden_hr.yaml` passes, every failure has been read by hand, and a falsifier pass over the transcripts finds no broken CRITICAL rule that the grader passed.
 
 ## A. Inventory, read off the files (2026-12-15, `main` at `ee0e3874`)
 
@@ -69,7 +69,7 @@ First three things to do:
 
 ## C. Physics
 
-- **The tightest resource is the shared free Gemini allowance**: 500 requests a day and 15 a minute for `gemini-3.5-flash-lite`. The live voice agent uses the same key. On 2026-12-05 test runs used it all up and calls were down for about 10 hours. The standing rule is about 10 test conversations a day unless the user accepts that calls may go down.
+- **The tightest resource is the shared free Gemini allowance**: 500 requests a day and 15 a minute (measured on 2026-12-04/05 for `gemini-3.5-flash-lite`; assumed the same for `gemini-3.1-flash-lite`). The live voice agent uses the same key. On 2026-12-05 test runs used it all up and calls were down for about 10 hours. The standing rule is about 10 test conversations a day unless the user accepts that calls may go down.
 - **Measured 2026-12-15:** a conversation with a simulated caller used 8 to 12 Gemini requests plus 1 Groq grading request (about 1.5k tokens in, 0.5k out), and took 23 to 60 s. Scripted cases: see the E table.
 - **Replay:** model output is not deterministic, so a run cannot be replayed exactly. Each results file keeps the full transcript, the grade and the definition's sha256, so a run can be re-read and re-graded, but not reproduced.
 - **What only the human can decide:** how much of the shared allowance Phase 5 may use. About 32 first-pass cases remain after today's 10. At 10 a day that is three or four more days before any fixing starts; at about 250 requests in one sitting it is one afternoon with calls possibly down.
