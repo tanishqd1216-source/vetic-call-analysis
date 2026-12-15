@@ -192,7 +192,7 @@ Gemini re-run of the two (12 requests):
 
 ## Next run
 
-Re-run the six conversations the wave should change: collections-wrong-person, collections-vague-date, onboarding-did-not-sign-up, onboarding-welcome-happy-path, hr-harassment-report, hr-approve-my-leave. That is about 45 Gemini requests. Then the 32 first-pass cases, about 200 requests, then a falsifier read of all of them.
+All 42 cases on the final code, once each: about 290 Gemini requests. That is more than is left on the key today (about 180, shared with the live agent), so it waits for the daily reset (13:30 IST) or a decision to spend the rest. Then a falsifier read of all 42. Each run so far has found something the grader missed.
 
 ## What I might be wrong about
 
