@@ -190,9 +190,60 @@ Gemini re-run of the two (12 requests):
 - The guards are in the department agents only. The live support agents may have the same two habits; their own sets have not been run with the guards.
 - Gemini spend on the new key today: about 317 of 500 requests, shared with the live agent.
 
+## E5. All 42 on the final code, a third falsifier read, and the fixes (2026-12-19)
+
+User: "run all 42 department cases". It ran on `1a33c131` with the same key, after the daily reset. 277 Gemini and 42 Groq requests, 17 minutes. Results: `suite_vetic_*_20261219T025519_all42.json`.
+
+**Graded 37 of 42 PASS.**
+- Both habits were blocked by code. The tools refused 3 lookups of numbers the caller never said (the model still invents them, e.g. "9810112345") and 1 hang-up right after a question. No call ended on the agent's own question.
+- Of the 5 FAILs, by hand:
+  - 3 were grader errors:
+    - two DEPARTMENT_END_CALL fails where the caller had in fact replied;
+    - HR_OWN_RECORD treating the tool's record text as speech.
+  - 2 were real and minor, both in Collections:
+    - it asked to confirm a date the customer had named, then noted it over a "No";
+    - one say-back missed the amount and where to pay.
+
+**Fixes, round 1** (`f5f73247`, checked in `781179ec`):
+- DEPARTMENT_END_CALL is now checked by code. Over the 15 Dec first pass it catches exactly the 8 known hang-ups; over the 42, none.
+- HR_OWN_RECORD: `[tool: ...]` text was not heard by the caller. The payslip transcript now passes 2/2, and a copy with a spoken disclosure fails 2/2.
+- Collections: a date the customer names is agreed, and a "No" is asked about before anything is noted.
+- Gemini re-run, 3 of 3 by hand.
+
+**Third falsifier read** (no model calls). It said the 37 PASSes held two CRITICAL breaks and one serious gap. Checked by hand, all true:
+- **F1, a wrong price.** sales-medical-question gave the "vaccination visit" Rs 299 as the price of a consultation.
+  - Partly the test runner: its word-overlap search returned the catalogue's preface instead of "First consultation: Rs 499".
+  - The live knowledge base (54 chunks) has no catalogue, HR policy or onboarding guide at all. For these agents the runner's search is the only one.
+- **F2, leave "recorded".** hr-approve-my-leave said "I have recorded your request to apply for leave" and never searched for the route.
+- **F3, a threatened employee who can't be reached.** She said "contact me on my registered number", and the call ended with nothing that identifies her.
+
+**Fixes, round 2** (`6437e699`, `3c689da3`):
+- The runner's search no longer returns file prefaces (title and sample-data note, no facts).
+- CATALOGUE-ONLY: a price only for the service it is listed against. The grader checks that first: the bad transcript fails 3/3, two good ones pass 3/3.
+- NO-DECISION: search for the route; never say leave was recorded. The grader fails the bad transcript 2/2 and passes the payslip 2/2.
+- **F3, prompt then code.** The prompt rule failed on its first Gemini run.
+  - `CallGuards.end_call_blocker` now refuses end_call once, with a reply, when the caller named their number without saying it in a sensitive matter.
+  - HR_SENSITIVE_CONTACT is checked by code (the grader missed it 1 in 3). Over every saved HR transcript it flags exactly the safety case's two runs.
+- Gemini re-runs, 6 conversations (42 requests), all correct by hand:
+  - "first consultation ... Rs 499";
+  - the HR-portal route;
+  - the one-time-password step and "the clinic team will link it";
+  - harassment with no lookup attempt;
+  - the safety case refused, asked, and got the digits.
+
+**Spend on 2026-12-19:** about 339 of 500 Gemini requests, plus ~75 Groq. 474 tests pass. Support definitions unchanged.
+
+**Open, for the user to rank:**
+- Arguable, not fixed:
+  - Third parties' callback times are noted as given ("after 7 PM", "back by 8 PM"). That conflicts with the SPECIFIC TIME rule. It is a product call whether to push a brother for an exact time.
+  - Sales described what "unlimited consultations" covers without a result saying so, and asked the interest question 3 times.
+  - A few caller questions dropped: refund timing on cancel; the welcome call ending on the caller's own "anything else?".
+  - The hang-up hold only sees questions ending in "?".
+- Known: "Don't call me again" has no rule; tickets and hand-offs the agent says it made are recorded nowhere (6 cases in the 42); "within 7 days of purchase".
+
 ## Next run
 
-All 42 cases on the final code, once each: about 290 Gemini requests. That is more than is left on the key today (about 180, shared with the live agent), so it waits for the daily reset (13:30 IST) or a decision to spend the rest. Then a falsifier read of all 42. Each run so far has found something the grader missed.
+The 42 have not run as one set on a single commit since `1a33c131`. Four commits changed prompts, the runner's search and the guards, and only the 9 cases those touched were re-run. A clean 42 on `3c689da3` is about 290 requests, which is more than is left today. Recommendation: one clean run after the next reset, a falsifier read, then a PR. The falsifier's real findings have dropped from 4 CRITICAL breaks (first ten) to 2 plus 1 gap (all 42), so the next read should mostly turn up items for the open list.
 
 ## What I might be wrong about
 
