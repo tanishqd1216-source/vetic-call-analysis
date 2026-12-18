@@ -44,7 +44,7 @@ for _path in (str(AGENT_DIR), str(HERE)):
         sys.path.insert(0, _path)
 
 from booking import BookingDesk  # noqa: E402  (standard library only)
-from call_guards import GUARDED_AGENTS, SENSITIVE_MARKERS, CallGuards  # noqa: E402  (standard library only)
+from call_guards import GUARDED_AGENTS, SENSITIVE_MARKERS, UNSAID_NUMBER_WORDS, CallGuards  # noqa: E402  (standard library only)
 from call_stage import StageReports, needs_reply, told_to_wait  # noqa: E402  (standard library only)
 
 SNAPSHOT_PATH = AGENT_DIR / "tests" / "golden" / "agent_snapshot.json"
@@ -379,6 +379,8 @@ def _agent_turn(client, definition, messages: list, tools: list, suite: Suite,
             elif name == "end_call":
                 # The live tool refuses to hang up with a booking half done.
                 blocker = desk.end_call_blocker()
+                contact = None if blocker else guards.end_call_blocker()
+                blocker = blocker or contact
                 held = None if blocker else guards.end_call_refusal()
                 if held:
                     # As on a call: refused without sending the model round again;
@@ -386,7 +388,10 @@ def _agent_turn(client, definition, messages: list, tools: list, suite: Suite,
                     notes.append("[tool: end_call() -> REFUSED, the agent had just asked a question]")
                     messages.append({"role": "tool", "tool_call_id": call.id, "content": held})
                     continue
-                if blocker:
+                if contact:
+                    result = contact
+                    notes.append("[tool: end_call() -> REFUSED, the caller has not said their number]")
+                elif blocker:
                     result = blocker
                     notes.append("[tool: end_call() -> REFUSED, the booking is not finished]")
                 else:
@@ -550,7 +555,7 @@ def question_before_goodbye(transcript: str) -> str | None:
     return None
 
 
-_UNSAID_NUMBER = re.compile(r"\b(?:my|the)\s+(?:registered\s+|usual\s+|own\s+)?(?:mobile\s+|phone\s+)?number\b", re.I)
+_UNSAID_NUMBER = UNSAID_NUMBER_WORDS
 
 
 def unspoken_contact_number(transcript: str) -> str | None:

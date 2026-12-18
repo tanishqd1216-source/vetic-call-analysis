@@ -11,7 +11,9 @@ rule did not stop either habit, so the tools check:
 - it called lookup_customer before the caller had said any number, with
   "None", an amount ("2000") or a made-up "9876543210" (4 of 42);
 - in a harassment report the HR agent looked up the contact number it had
-  asked for and read the record back (twice).
+  asked for and read the record back (twice);
+- a threatened employee said "contact me on my registered number" and the HR
+  agent hung up without asking for the digits.
 """
 
 from __future__ import annotations
@@ -35,6 +37,14 @@ SENSITIVE_MARKERS = {"vetic_hr": "hr partner who will contact"}
 QUESTION_PENDING = (
     "NOT ENDED: you have just asked a question in this reply. Say nothing more now and wait for "
     "the answer; end the call only after they reply."
+)
+# A number the caller names without saying it ("my registered number").
+UNSAID_NUMBER_WORDS = re.compile(
+    r"\b(?:my|the)\s+(?:registered\s+|usual\s+|own\s+)?(?:mobile\s+|phone\s+)?number\b", re.I)
+NUMBER_NOT_SAID = (
+    "NOT ENDED: they gave their number only as 'my registered number'. In a sensitive matter you "
+    "cannot look it up, so the HR partner would have no way to reach them. Ask them once to say "
+    "the number, and end the call after they answer."
 )
 SENSITIVE_NO_LOOKUP = (
     "NOT LOOKED UP: this is a sensitive matter. Do not look anyone up or read anything back. "
@@ -74,6 +84,8 @@ class CallGuards:
         self._turn_text = ""          # what the agent has said since the caller last spoke
         self._caller_lines: list[str] = []
         self._holds = 0
+        self._contact_unsaid = False  # sensitive matter: they named a number without saying it
+        self._contact_asked = False
 
     def agent_spoke(self, text: str) -> None:
         """Words of the agent's reply, whole or a streamed piece at a time."""
@@ -84,6 +96,22 @@ class CallGuards:
     def caller_spoke(self, text: str) -> None:
         self._turn_text = ""
         self._caller_lines.append(text or "")
+        if self.sensitive:
+            if len(digits_of(text)) >= 10:
+                self._contact_unsaid = False
+            elif UNSAID_NUMBER_WORDS.search(text or ""):
+                self._contact_unsaid = True
+
+    def end_call_blocker(self) -> str | None:
+        """NUMBER_NOT_SAID, once a call, when after a sensitive matter was passed
+        on the caller gave their number only as "my registered number": a
+        threatened employee was left with no way to be reached, with a prompt
+        rule against it (2026-12-19). The agent must reply, so this is a
+        blocker, not a quiet hold."""
+        if self.enabled and self.sensitive and self._contact_unsaid and not self._contact_asked:
+            self._contact_asked = True
+            return NUMBER_NOT_SAID
+        return None
 
     def end_call_refusal(self) -> str | None:
         """QUESTION_PENDING when the agent's words since the caller last spoke

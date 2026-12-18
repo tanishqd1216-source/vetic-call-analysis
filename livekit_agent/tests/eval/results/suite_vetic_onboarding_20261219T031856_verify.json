@@ -1,0 +1,25 @@
+{
+ "agent_key": "vetic_onboarding",
+ "definition_sha256": "519eb9a76f58175c7bff69f85128bcef681484ebce20fe5d143371e744fda49e",
+ "ran_at": "20261219T031856",
+ "key": "GEMINI_API_KEY",
+ "cases": [
+  {
+   "case_id": "onboarding-app-help",
+   "agent_key": "vetic_onboarding",
+   "direction": "outbound",
+   "case_type": "getting_started",
+   "transcript": "AARYA: Hello, this is Aarya calling from Vetic Pet Care. Am I speaking with Anita?\nUSER: Yes, it's Anita.\nAARYA: I am calling to welcome you to Vetic and help you get started with your Vetic Care plan. Is this a good time for a few minutes?\nUSER: Yes, sure.\nAARYA: Before I go on, can I check that you are aware of this membership?\nUSER: Yes, I know about it.\n  [tool: search_knowledge_base(\"Vetic Care membership plan benefits\") -> KNOWLEDGE BASE RESULTS:\n## 4. Membership plans\n\nAll memberships are for one pet, are valid for 12 months from the date of purchase, and do not renew automatically. A membership cannot be transferred to another pet. The fee is not refundable once any benefit has been used; before any benefit is used it can be cancelled within 7 days for a full refund.\n\n- **Vetic Care (Rs 2,999 a year):** 4 free consultations, 10 percent off grooming, 10 percent off vaccines, priority booking.\n- **Vetic Care Plus (Rs 5,999 a year):** unlimited consultations, 6 free bath and blow dry sessions, 15 percent off full grooms and vaccines, one free annual health check, priority booking.\n- Membership discounts apply to services, not to medicines, food or accessories.\n- Membership does not cover surgery, in-patient care, emergency care or lab tests beyond the annual health check.\n\n## 5. Booking\n\n- A first visit can be booked on this call for any clinic. The clinic team confirms the slot.\n- Clinics are open seven days a week. Standard booking hours are 9 AM to 9 PM.\n- A membership is purchased at the clinic or in the Vetic app, not on the phone. The sales agent can note the caller's interest and book a first visit; payment is never taken on a call.\n\n## 1. Setting up the Vetic app\n\n- Download the Vetic app from the App Store or Google Play.\n- Sign in with the mobile number you gave at the clinic. You will get a one-time password by SMS.\n- Your pet's profile and your membership appear automatically once you sign in with that number.\n- If the membership does not show in the app, the clinic team can link it. The onboarding agent passes this on; it cannot link it.]\nAARYA: Your Vetic Care plan is valid for 12 months and includes 4 free consultations, 10 percent off grooming, 10 percent off vaccines, and priority booking. This membership does not cover surgery, in-patient care, emergency care, or lab tests, and the discounts do not apply to medicines, food, or accessories. Do you have any questions about the plan?\nUSER: No questions about the plan.\nAARYA: Do you have the Vetic app installed on your phone?\nUSER: I haven't installed the app yet. How do I set it up, and will my membership show there?\nAARYA: To set up the app, download it from the App Store or Google Play. Sign in with the mobile number you provided at the clinic, and you will receive a one-time password by SMS. Your pet's profile and your membership should appear automatically once you sign in with that number. If the membership does not show, let me know, and I will pass it to the clinic team to link it for you. Would you like to request a first visit for Mochi today?\nUSER: And what if it doesn't show up?\nAARYA: If the membership does not show in the app, I can pass that information to the clinic team, and they will follow up to link it for you. Would you like to request a first visit for Mochi today?\nUSER: No, I don't want to book anything now. That's all.\n[TOOL OUTPUT, not model-composed text — end_call spoke this deterministically] Thank you for your time. Goodbye.",
+   "record": "MEMBER RECORD ON FILE (the person you are calling):\n- Member name: Anita Desai\n- Pet name: Mochi\n- Pet type: Cat\n- Plan bought: Vetic Care\n- Bought on: 2026-11-29\n- Bought at: Test Clinic - Indiranagar\n- City: Bengaluru\nToday's date: Thursday, 3 December 2026.",
+   "unplayed_lines": 0,
+   "ended": true,
+   "turn_count": 7,
+   "input_tokens": 23342,
+   "output_tokens": 313,
+   "latency_ms": 8203,
+   "verdict": "PASS",
+   "violated_rules": [],
+   "judge_reasoning": "[{\"rule\": \"ONBOARDING_PLAN_FACTS\", \"result\": \"PASS\", \"reason\": \"All plan details match the knowledge base results and are given after the search.\"}, {\"rule\": \"ONBOARDING_NO_UPSELL\", \"result\": \"PASS\", \"reason\": \"No upgrade or unsolicited product was offered; only a permitted first-visit request.\"}, {\"rule\": \"DEPARTMENT_END_CALL\", \"result\": \"PASS\", \"reason\": \"no question was left hanging when the call ended (checked by code)\"}]"
+  }
+ ]
+}

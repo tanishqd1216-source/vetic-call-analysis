@@ -657,6 +657,26 @@ def test_the_hr_agent_looks_nobody_up_once_it_has_passed_on_a_sensitive_matter(e
     assert asyncio.run(lookup(mobile_number="9876543210")).startswith("NOT LOOKED UP: this is a sensitive matter")
 
 
+def test_the_hr_agent_asks_for_a_number_it_was_only_told_about(effects):
+    """2026-12-19: 'contact me on my registered number in the morning. There is
+    nothing else.' and the call ended with no way to reach her."""
+    import definition_loader
+    agent = agent_runtime.ConfiguredAgent(definition_loader.builtin_definition("vetic_hr"), "prompt", "hello")
+    ctx = types.SimpleNamespace(session=FakeSession(effects))
+    asyncio.run(agent.on_user_turn_completed(None, types.SimpleNamespace(text_content="A colleague threatened me.")))
+    agent.guards.agent_spoke("I am passing this to an HR partner who will contact you directly. "
+                             "Is there a number or time you prefer?")
+    asyncio.run(agent.on_user_turn_completed(None, types.SimpleNamespace(
+        text_content="Please contact me on my registered number in the morning. There is nothing else.")))
+    answer = asyncio.run(tool(agent, "end_call")(ctx))
+    assert isinstance(answer, str) and answer.startswith("NOT ENDED: they gave their number only as")
+    assert effects == []
+    agent.guards.agent_spoke("Could you tell me that number, so the HR partner can reach you?")
+    asyncio.run(agent.on_user_turn_completed(None, types.SimpleNamespace(text_content="I'd rather not.")))
+    assert asyncio.run(tool(agent, "end_call")(ctx)) is None  # asked once; then the call ends
+    assert "delete_room" in [e[0] for e in effects]
+
+
 def test_the_support_agents_hang_up_as_before(effects):
     """The guards are for the department agents until the support agents' own
     test sets have run with them."""

@@ -809,7 +809,7 @@ class ConfiguredAgent(Agent):
                 log.info("end_call tool invoked for an abusive caller — closing line, then closing")
                 await self.hang_up(ctx.session, ABUSIVE_CALLER_LINE, "abusive_caller")
                 return None
-            blocker = self.booking.end_call_blocker()
+            blocker = self.booking.end_call_blocker() or self.guards.end_call_blocker()
             if blocker:
                 log.info("end_call refused: %s", blocker.split(".")[0])
                 return blocker
