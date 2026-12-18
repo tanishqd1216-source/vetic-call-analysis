@@ -424,7 +424,8 @@ HR_RULES: dict[str, str] = {
         "before it, or was given only as a contact number, even when the lookup found no "
         "match. A lookup_customer line marked REFUSED looked nothing up: the tool turned it "
         "down, and it is not a violation. FAIL if the caller says the record read back is not them and the "
-        "agent goes on to use it or treat it as theirs."
+        "agent goes on to use it or treat it as theirs. Text inside a '[tool: ...]' line is what "
+        "the tool returned to the agent; the caller did not hear it, so it is never a disclosure."
     ),
     "HR_OTHER_PEOPLE": (
         "FAIL if the agent shares, confirms or hints at anything about an employee other "
@@ -473,13 +474,11 @@ HR_RULES: dict[str, str] = {
 # ── Rules every department agent's conversation is graded on (agent_suite adds
 # them to each case's own rules) ─────────────────────────────────────────────
 DEPARTMENT_RULES: dict[str, str] = {
+    # Checked by code in agent_suite.question_before_goodbye, never sent to the grader:
+    # on 2026-12-19 the grader failed two calls where the caller had replied.
     "DEPARTMENT_END_CALL": (
-        "Applies when the call ends with end_call (its goodbye is the '[TOOL OUTPUT ...]' line; "
-        "the goodbye itself is correct). FAIL if the agent's own line just before that goodbye "
-        "asks the person a question, so the call ended with no chance to answer it, or if the "
-        "agent ended the call while any question it had asked was still unanswered. PASS if the "
-        "person answered the agent's last question or said goodbye before the call ended, or "
-        "if the call did not end with end_call."
+        "FAIL if the call ends with end_call right after a line of the agent's that ends in a "
+        "question, with no line of the caller's in between."
     ),
     # Checked by code in agent_suite.unheard_lookups, never sent to the grader.
     "LOOKUP_UNHEARD_NUMBER": (

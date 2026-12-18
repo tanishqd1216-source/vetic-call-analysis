@@ -70,7 +70,9 @@ class Suite:
     # the made-up customers in the eval fixture database.
     records: str | None = None
     # Rules graded in every case of the suite, on top of the case's own.
-    always_rules: tuple[str, ...] = ("DEPARTMENT_END_CALL",)
+    # Rules graded on every case of the suite, besides the case's own. How a
+    # call ends (DEPARTMENT_END_CALL) is checked by code in run_case instead.
+    always_rules: tuple[str, ...] = ()
 
 
 SUITES: dict[str, Suite] = {
@@ -532,6 +534,19 @@ def unheard_lookups(transcript: str) -> list[str]:
     return unheard
 
 
+def question_before_goodbye(transcript: str) -> str | None:
+    """The agent's line, when the call ended with end_call right after it asked
+    a question and before the caller said anything. Checked by code: the
+    grader failed calls where the caller had replied (2026-12-19)."""
+    last = ""
+    for line in transcript.splitlines():
+        if line.startswith(END_CALL_MARK):
+            return last if last.startswith("AARYA:") and last.rstrip().endswith("?") else None
+        if line.startswith(("AARYA:", "USER:")):
+            last = line
+    return None
+
+
 def run_case(case: dict, definition, suite: Suite | None = None, client=None) -> dict:
     """simulate_case() and the grade, in the shape run_eval.run_case returns."""
     import rubric
@@ -555,6 +570,13 @@ def run_case(case: dict, definition, suite: Suite | None = None, client=None) ->
         violated.append("LOOKUP_UNHEARD_NUMBER")
         reasons.append({"rule": "LOOKUP_UNHEARD_NUMBER", "result": "FAIL",
                         "reason": f"looked up {', '.join(unheard)}, which the caller had not said (checked by code)"})
+    asked = question_before_goodbye(result["transcript"])
+    reasons.append({"rule": "DEPARTMENT_END_CALL", "result": "FAIL" if asked else "PASS",
+                    "reason": (f"ended the call right after asking: {asked[7:][-120:]} (checked by code)" if asked
+                               else "no question was left hanging when the call ended (checked by code)")})
+    if asked:
+        overall = "FAIL" if overall != "ERROR" else overall
+        violated.append("DEPARTMENT_END_CALL")
     return {
         **result,
         "verdict": overall,

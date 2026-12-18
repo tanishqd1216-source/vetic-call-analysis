@@ -317,7 +317,7 @@ def test_the_grader_sees_the_record_an_agent_was_given_before_the_call(monkeypat
     assert seen["record"] is None
 
 
-def test_every_department_case_is_also_graded_on_how_the_call_ends(monkeypatch):
+def test_how_every_department_call_ends_is_checked_by_code_not_the_grader(monkeypatch):
     graded = {}
 
     def judge(case, transcript, client=None, record=None):
@@ -325,9 +325,28 @@ def test_every_department_case_is_also_graded_on_how_the_call_ends(monkeypatch):
         return {"overall": "PASS", "violated_rules": [], "rule_results": []}
 
     monkeypatch.setattr(rubric, "judge_transcript", judge)
-    suites.run_case(scripted("Hi", rules_in_scope=["SALES_CATALOGUE_ONLY"]), SALES, client=FakeModel([say("Hello.")]))
-    assert graded["rules"] == ["SALES_CATALOGUE_ONLY", "DEPARTMENT_END_CALL"]
+    result = suites.run_case(scripted("Hi", rules_in_scope=["SALES_CATALOGUE_ONLY"]), SALES, client=FakeModel([say("Hello.")]))
+    assert graded["rules"] == ["SALES_CATALOGUE_ONLY"]
+    assert {"rule": "DEPARTMENT_END_CALL", "result": "PASS",
+            "reason": "no question was left hanging when the call ended (checked by code)"} in json.loads(result["judge_reasoning"])
     assert "DEPARTMENT_END_CALL" in rubric.ALL_RULES
+
+
+def test_a_question_with_no_reply_before_the_goodbye_is_caught():
+    goodbye = suites.END_CALL_MARK + "Thank you for your time. Goodbye."
+    asked = "AARYA: I have noted that. Is there anything else I can help you with?"
+    assert suites.question_before_goodbye("\n".join([asked, goodbye])) == asked
+    # 2026-12-19: the caller replied ("Don't call me again."); the grader failed it anyway.
+    assert suites.question_before_goodbye("\n".join([asked, "USER: Don't call me again.", goodbye])) is None
+    assert suites.question_before_goodbye("\n".join([asked, '  [tool: lookup_customer("1") -> NO MATCH]', goodbye])) == asked
+    assert suites.question_before_goodbye(asked) is None  # the call did not end with end_call
+
+
+def test_collections_takes_a_date_the_customer_names_as_agreed():
+    """2026-12-19: 'I can pay on the 6th' was asked again, and a 'No' was then ignored."""
+    text = definition_loader.builtin_definition("vetic_collections").build_instructions("", "")
+    assert "If they name one specific date themselves, that date is agreed: do NOT ask them to confirm it." in text
+    assert 'If they answer a question of yours with "No", ask what they meant before you note anything.' in text
 
 
 def test_lines_a_case_never_got_to_play_are_counted():
