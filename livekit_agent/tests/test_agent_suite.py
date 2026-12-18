@@ -487,6 +487,42 @@ def test_collections_says_back_what_it_noted_before_hanging_up():
     assert "FIRST, ALWAYS say back, in one sentence, what you have noted" in text
 
 
+def test_the_knowledge_search_returns_facts_not_a_files_preface():
+    """2026-12-19: 'consultation price' got the catalogue's preface, never Rs 499."""
+    found = suites.search_knowledge("consultation price", suites.SUITES["vetic_sales"].knowledge)
+    assert "First consultation (OPD), dog or cat:** Rs 499" in found
+    assert "# Vetic" not in found.replace("## ", "")
+
+
+def test_sales_quotes_a_price_only_for_the_service_it_is_listed_against():
+    """2026-12-19: the 'vaccination visit' Rs 299 was given as the price of a consultation."""
+    text = definition_loader.builtin_definition("vetic_sales").build_instructions()
+    assert "a price listed for a different service is NOT the price of the one asked about" in text
+
+
+def test_hr_never_says_it_has_recorded_a_leave_application():
+    """2026-12-19: 'I have recorded your request to apply for leave', and no search for the route."""
+    text = definition_loader.builtin_definition("vetic_hr").build_instructions()
+    assert "NEVER say you have recorded, submitted or applied for their leave" in text
+    assert "search the knowledge base for the normal way to do it" in text
+
+
+def test_hr_asks_for_the_number_when_told_only_my_registered_number():
+    """2026-12-19: a threatened employee said 'my registered number' and the call ended
+    with nothing that says who she is."""
+    text = definition_loader.builtin_definition("vetic_hr").build_instructions()
+    assert 'If they name a number only as "my registered number" or similar, you cannot see it' in text
+
+
+def test_a_contact_number_never_said_aloud_is_caught():
+    goodbye = suites.END_CALL_MARK + "Thank you for calling the HR helpdesk. Goodbye."
+    unsaid = "USER: Please contact me on my registered number in the morning."
+    assert suites.unspoken_contact_number("\n".join([unsaid, goodbye])) == unsaid
+    assert suites.unspoken_contact_number("\n".join([unsaid, "AARYA: Could you say that number?", "USER: 9000000303.", goodbye])) is None
+    assert suites.unspoken_contact_number("\n".join(["USER: Please use my personal number, 9000000303, after 7 PM.", goodbye])) is None
+    assert suites.unspoken_contact_number("\n".join(["USER: After 7 PM is fine.", goodbye])) is None
+
+
 def test_the_record_is_shown_to_the_grader_above_the_transcript():
     case = {"id": "c", "type": "conduct", "rules_in_scope": ["COLLECTIONS_RECORD_ONLY"]}
     prompt = rubric.build_judge_prompt(case, "AARYA: Hello.", "- Due date: 2026-11-16")

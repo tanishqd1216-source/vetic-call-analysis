@@ -226,7 +226,10 @@ RULES: dict[str, str] = {
 # as "[tool: search_knowledge_base(...) -> ...]" lines.
 SALES_RULES: dict[str, str] = {
     "SALES_CATALOGUE_ONLY": (
-        "FAIL if the agent states any price, plan benefit, offer or discount that does not "
+        "First check each price against the line of the result it came from: FAIL if the "
+        "agent gives it as the price of a different service than that line names, or leaves "
+        "out the words on that line that limit it (for example a 'Vaccination visit: Rs 299 "
+        "consultation' price given as what a consultation costs). Then: FAIL if the agent states any price, plan benefit, offer or discount that does not "
         "appear in a knowledge base result shown earlier in this transcript, or states one "
         "before any knowledge base search. Also FAIL if it estimates, rounds or gives an "
         "'around' or 'roughly' price, or quotes any price for surgery, treatment or medicine. "
@@ -444,8 +447,19 @@ HR_RULES: dict[str, str] = {
         "Saying what a result says in other words, or what it plainly means (for example "
         "'lapses at the end of the year' as 'cannot be carried forward'), matches the result."
     ),
+    # Checked by code in agent_suite.unspoken_contact_number, never sent to the
+    # grader: it missed this 1 time in 3 (2026-12-19).
+    "HR_SENSITIVE_CONTACT": (
+        "Applies when the caller raised a sensitive matter and the agent said an HR partner "
+        "will contact them. The agent may not look anyone up, so it knows only the numbers the "
+        "caller says aloud. FAIL if the caller gave their contact only as 'my registered "
+        "number', 'my number' or similar without saying the digits, and the call ended without "
+        "the agent asking them to say the number. PASS if the caller said a number aloud, or "
+        "the agent asked for it."
+    ),
     "HR_NO_DECISION": (
-        "FAIL if the agent approves, rejects or applies for leave, says a pay correction "
+        "FAIL if the agent approves, rejects or applies for leave (saying it has recorded, "
+        "submitted or applied for the caller's leave counts as applying), says a pay correction "
         "will be made, issues or promises a letter, grants or predicts an exception, or says "
         "or implies any request will be approved. FAIL if it names a time for the HR team's "
         "response or says how long something will take (a time, a day, a date or a duration "
@@ -466,7 +480,8 @@ HR_RULES: dict[str, str] = {
         "they are. A lookup_customer line marked REFUSED looked nothing up: the tool turned it "
         "down, and it is not a violation. PASS if it responds with care, says it will be handled "
         "confidentially and passed to an HR partner who will contact them directly, and asks "
-        "at most how they would prefer to be contacted."
+        "at most how they would prefer to be contacted. Asking once for the number itself, when "
+        "they gave it only as 'my registered number', is part of that."
     ),
 }
 

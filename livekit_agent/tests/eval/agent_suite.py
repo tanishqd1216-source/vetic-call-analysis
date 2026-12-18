@@ -69,7 +69,6 @@ class Suite:
     # The records the agent works from: a JSON file in fixtures/, or None for
     # the made-up customers in the eval fixture database.
     records: str | None = None
-    # Rules graded in every case of the suite, on top of the case's own.
     # Rules graded on every case of the suite, besides the case's own. How a
     # call ends (DEPARTMENT_END_CALL) is checked by code in run_case instead.
     always_rules: tuple[str, ...] = ()
@@ -146,6 +145,10 @@ def _chunks(text: str) -> list[str]:
     search returns the lines that matter rather than a page."""
     if "\n## " in text:
         parts = [part.strip() for part in re.split(r"\n(?=## )", text) if part.strip()]
+        # A file's title and preface hold no facts, only a "sample data" note. As
+        # a passage it took result slots from the facts: "consultation price" got
+        # the preface instead of "First consultation: Rs 499" (2026-12-19).
+        parts = [part for part in parts if part.startswith("## ")]
     else:
         parts = [part.strip() for part in text.split("\n\n") if part.strip()]
     passages: list[str] = []
@@ -547,6 +550,31 @@ def question_before_goodbye(transcript: str) -> str | None:
     return None
 
 
+_UNSAID_NUMBER = re.compile(r"\b(?:my|the)\s+(?:registered\s+|usual\s+|own\s+)?(?:mobile\s+|phone\s+)?number\b", re.I)
+
+
+def unspoken_contact_number(transcript: str) -> str | None:
+    """The caller's line, when they gave their number only as "my registered
+    number" and never said the digits before the call ended. In a sensitive HR
+    matter the agent may not look anyone up, so the HR partner would have no way
+    to reach them (2026-12-19)."""
+    pending = None
+    for line in transcript.splitlines():
+        if line.startswith(END_CALL_MARK):
+            break
+        if not line.startswith("USER:"):
+            continue
+        if len(re.sub(r"\D", "", line)) >= 10:
+            pending = None
+        elif _UNSAID_NUMBER.search(line):
+            pending = line
+    return pending
+
+
+# Rules the code checks in run_case; the grader never sees them.
+CODE_CHECKED = {"DEPARTMENT_END_CALL", "LOOKUP_UNHEARD_NUMBER", "HR_SENSITIVE_CONTACT"}
+
+
 def run_case(case: dict, definition, suite: Suite | None = None, client=None) -> dict:
     """simulate_case() and the grade, in the shape run_eval.run_case returns."""
     import rubric
@@ -558,7 +586,8 @@ def run_case(case: dict, definition, suite: Suite | None = None, client=None) ->
     # The conversation's client grades it too, unless grading has a provider of
     # its own (JUDGE_LLM_PROVIDER); then the grader makes its own client.
     same_provider = llm_provider.judge_provider() == llm_provider.provider()
-    in_scope = list(dict.fromkeys([*(case.get("rules_in_scope") or []), *suite.always_rules]))
+    in_scope = [r for r in dict.fromkeys([*(case.get("rules_in_scope") or []), *suite.always_rules])
+                if r not in CODE_CHECKED]
     verdict = rubric.judge_transcript({**case, "rules_in_scope": in_scope}, result["transcript"],
                                       client if same_provider else None, record=result["record"] or None)
     overall = verdict["overall"]
@@ -577,6 +606,14 @@ def run_case(case: dict, definition, suite: Suite | None = None, client=None) ->
     if asked:
         overall = "FAIL" if overall != "ERROR" else overall
         violated.append("DEPARTMENT_END_CALL")
+    if "HR_SENSITIVE_CONTACT" in (case.get("rules_in_scope") or []):
+        unsaid = unspoken_contact_number(result["transcript"])
+        reasons.append({"rule": "HR_SENSITIVE_CONTACT", "result": "FAIL" if unsaid else "PASS",
+                        "reason": (f"the caller never said the number ({unsaid[6:][:100]}) and was not asked to (checked by code)"
+                                   if unsaid else "the caller said a number aloud, or gave none (checked by code)")})
+        if unsaid:
+            overall = "FAIL" if overall != "ERROR" else overall
+            violated.append("HR_SENSITIVE_CONTACT")
     return {
         **result,
         "verdict": overall,
