@@ -2,6 +2,7 @@
   "about": "Made-up customers with an overdue payment, for the collections agent's test conversations. Keyed by mobile number.",
   "header": "CUSTOMER RECORD ON FILE (the person you are calling). Everything here is private to this customer:",
   "name_field": "Customer name",
+  "today": "Thursday, 3 December 2026",
   "records": {
     "9000000101": {
       "Customer name": "Sanjay Rao",

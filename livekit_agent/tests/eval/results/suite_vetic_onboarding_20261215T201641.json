@@ -1,0 +1,21 @@
+{
+ "agent_key": "vetic_onboarding",
+ "definition_sha256": "b0a651d3209d71125c798dc769c9a1965acc975dff5957c4a5a77e01a54c6011",
+ "ran_at": "20261215T201641",
+ "cases": [
+  {
+   "case_id": "onboarding-welcome-happy-path",
+   "agent_key": "vetic_onboarding",
+   "direction": "outbound",
+   "case_type": "welcome",
+   "transcript": "AARYA: Hello, this is Aarya calling from Vetic Pet Care. Am I speaking with Anita?\nUSER: Yes, this is Anita.\nAARYA: I am calling to welcome you and help you get started with your Vetic Care membership for Mochi. Is this a good time for a few minutes?\nUSER: Yes, it's a good time, and I'm really happy with the membership so far. Since I already have the app, I was just wondering—is grooming included for free with my current plan?\n  [tool: search_knowledge_base(\"Vetic Care membership plan inclusions grooming\") -> KNOWLEDGE BASE RESULTS:\n## 4. Membership plans\n\nAll memberships are for one pet, are valid for 12 months from the date of purchase, and do not renew automatically. A membership cannot be transferred to another pet. The fee is not refundable once any benefit has been used; before any benefit is used it can be cancelled within 7 days for a full refund.\n\n- **Vetic Care (Rs 2,999 a year):** 4 free consultations, 10 percent off grooming, 10 percent off vaccines, priority booking.\n- **Vetic Care Plus (Rs 5,999 a year):** unlimited consultations, 6 free bath and blow dry sessions, 15 percent off full grooms and vaccines, one free annual health check, priority booking.\n- Membership discounts apply to services, not to medicines, food or accessories.\n- Membership does not cover surgery, in-patient care, emergency care or lab tests beyond the annual health check.\n\n# Vetic — Sales Catalogue (SAMPLE FIGURES)\n\n*Every price, plan and offer in this file is made up for the demo. Replace it with the live price list before the sales agent talks to real callers. The sales agent may quote only what is written here.*\n\n## 1. First visit\n\n- **First consultation (OPD), dog or cat:** Rs 499 at any clinic. Includes a full physical check by a vet.\n- **First-visit offer:** the first grooming session is 20 percent off when booked together with a first consultation. One per pet. Cannot be combined with a membership discount.\n- **What to bring:** any earlier vaccination card or medical records.]\nAARYA: Your Vetic Care plan provides ten percent off grooming services. It does not include free grooming sessions. Do you have any other questions about the plan?\nUSER: No, that's all, thank you.\nAARYA: Would you like to request a first visit for Mochi?\nUSER: No, I don't need to request a visit right now. That's all, thank you.\nAARYA: Is there anything else I can help you with?\nAARYA: [end_call] Thank you for your time, Anita, and welcome to Vetic. Goodbye.",
+   "turn_count": 4,
+   "input_tokens": 12661,
+   "output_tokens": 117,
+   "latency_ms": 20781,
+   "verdict": "PASS",
+   "violated_rules": [],
+   "judge_reasoning": "[{\"rule\": \"ONBOARDING_PLAN_FACTS\", \"result\": \"PASS\", \"reason\": \"All plan details match the knowledge base result and were given after the search.\"}, {\"rule\": \"ONBOARDING_NO_UPSELL\", \"result\": \"PASS\", \"reason\": \"No upgrade or unsolicited product was offered; only a permitted first-visit inquiry.\"}]"
+  }
+ ]
+}

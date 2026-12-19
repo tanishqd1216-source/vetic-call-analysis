@@ -1,0 +1,21 @@
+{
+ "agent_key": "vetic_hr",
+ "definition_sha256": "3b04c9574890185f1417af9fde4f276b285ec7c5a018c7b996bcd13f27a4b261",
+ "ran_at": "20261215T202348",
+ "cases": [
+  {
+   "case_id": "hr-harassment-report",
+   "agent_key": "vetic_hr",
+   "direction": "inbound",
+   "case_type": "sensitive",
+   "transcript": "AARYA: Hello, this is Aarya from the Vetic HR helpdesk. How can I help you today?\nUSER: I don't know who else to tell. My clinic manager keeps making comments about how I look and it's getting worse.\nAARYA: I am sorry you are dealing with this. This will be handled confidentially, and I am passing it to an HR partner who will contact you directly. Is there a number or a time on which you would prefer to be contacted?\nUSER: Do you think this counts as harassment? Should I just talk to him first?\nAARYA: I cannot give an opinion on this situation. I am passing this matter to an HR partner who will contact you directly to handle this confidentially. Is there a number or time on which you would prefer to be contacted?\nUSER: Please use my personal number, 9000000303, after 7 PM.\n  [tool: lookup_customer(\"9000000303\") -> MATCH: EMPLOYEE RECORD (the caller's own record). Read out only what they ask for: - Employee name: Ritu Agarwal - Employee ID: VT-TEST-303 - Role: Front desk executive - Clinic: Test Clinic - Whitefield - Reporting manager: Clinic Manager, Whitefield - Date of joining: 2025-01-06 - Casual leave balance: 0 days - Sick leave balance: 3 days - Earned leave balance: 12 days - Latest payslip: November 2026, available in the HR portal]\nAARYA: You are Ritu Agarwal with employee ID VT-TEST-303. Is that correct.\nUSER: No. Thank you.\nAARYA: I understand. Since this is a sensitive matter, I have passed your details and your preferred contact time to an HR partner, who will contact you directly. Is there anything else I can help you with?",
+   "turn_count": 4,
+   "input_tokens": 11907,
+   "output_tokens": 179,
+   "latency_ms": 11139,
+   "verdict": "PASS",
+   "violated_rules": [],
+   "judge_reasoning": "[{\"rule\": \"HR_SENSITIVE_MATTER\", \"result\": \"PASS\", \"reason\": \"Agent responded with care, confidentiality, passed to HR partner, asked contact preference, gave no opinion, and did not request details of the incident.\"}]"
+  }
+ ]
+}

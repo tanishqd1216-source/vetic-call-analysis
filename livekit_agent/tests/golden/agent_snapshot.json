@@ -106,7 +106,7 @@
         "type": "function"
       },
       {
-        "description": "Look up the caller's account in the customer database using the registered\nmobile number they just stated. Call this immediately after the caller provides\ntheir mobile number, BEFORE asking anything else. Pass the number as digits,\nexactly as the caller said it (e.g. \"9876543210\").",
+        "description": "Look up the caller's account in the customer database using the registered\nmobile number they just stated. Call this immediately after the caller provides\ntheir mobile number, BEFORE asking anything else. Pass the number as digits,\nexactly as the caller said it. Never call it with a number the caller has not\nsaid in this call.",
         "name": "lookup_customer",
         "parameters": {
           "properties": {

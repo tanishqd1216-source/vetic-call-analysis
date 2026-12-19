@@ -44,6 +44,7 @@ for _path in (str(AGENT_DIR), str(HERE)):
         sys.path.insert(0, _path)
 
 from booking import BookingDesk  # noqa: E402  (standard library only)
+from call_guards import GUARDED_AGENTS, SENSITIVE_MARKERS, UNSAID_NUMBER_WORDS, CallGuards  # noqa: E402  (standard library only)
 from call_stage import StageReports, needs_reply, told_to_wait  # noqa: E402  (standard library only)
 
 SNAPSHOT_PATH = AGENT_DIR / "tests" / "golden" / "agent_snapshot.json"
@@ -55,6 +56,9 @@ CUSTOMER_MODEL = "gpt-4o-mini"
 MAX_TURNS = 14          # caller turns in an llm_customer case
 MAX_TOOL_HOPS = 5       # tool calls the agent may chain inside one turn
 MAX_CHUNK_CHARS = 1500   # of one knowledge passage returned to the agent
+# How the transcript shows the goodbye end_call speaks: marked the way run_eval
+# marks it, so the grader knows the model did not compose it.
+END_CALL_MARK = "[TOOL OUTPUT, not model-composed text — end_call spoke this deterministically] "
 
 
 @dataclass(frozen=True)
@@ -65,6 +69,9 @@ class Suite:
     # The records the agent works from: a JSON file in fixtures/, or None for
     # the made-up customers in the eval fixture database.
     records: str | None = None
+    # Rules graded on every case of the suite, besides the case's own. How a
+    # call ends (DEPARTMENT_END_CALL) is checked by code in run_case instead.
+    always_rules: tuple[str, ...] = ()
 
 
 SUITES: dict[str, Suite] = {
@@ -138,6 +145,10 @@ def _chunks(text: str) -> list[str]:
     search returns the lines that matter rather than a page."""
     if "\n## " in text:
         parts = [part.strip() for part in re.split(r"\n(?=## )", text) if part.strip()]
+        # A file's title and preface hold no facts, only a "sample data" note. As
+        # a passage it took result slots from the facts: "consultation price" got
+        # the preface instead of "First consultation: Rs 499" (2026-12-19).
+        parts = [part for part in parts if part.startswith("## ")]
     else:
         parts = [part.strip() for part in text.split("\n\n") if part.strip()]
     passages: list[str] = []
@@ -206,13 +217,16 @@ class JsonRecords:
         self._header = data["header"]
         self._name_field = data["name_field"]
         self._records = data["records"]
+        # The date the records were written for ("Days overdue" counts from it).
+        self._today = data.get("today", "")
 
     def get_user_context(self, identifier) -> str:
         digits = re.sub(r"\D", "", str(identifier))[-10:]
         record = self._records.get(digits)
         if not record:
             return ""
-        return self._header + "\n" + "\n".join(f"- {field}: {value}" for field, value in record.items())
+        text = self._header + "\n" + "\n".join(f"- {field}: {value}" for field, value in record.items())
+        return text + (f"\nToday's date: {self._today}." if self._today else "")
 
     def owner_first_name(self, context: str) -> str:
         for line in (context or "").splitlines():
@@ -285,7 +299,8 @@ def _options(name: str) -> dict:
 
 def _agent_turn(client, definition, messages: list, tools: list, suite: Suite,
                 desk: BookingDesk | None = None,
-                stage: StageReports | None = None) -> tuple[str, list[str], bool, int, int]:
+                stage: StageReports | None = None,
+                guards: CallGuards | None = None) -> tuple[str, list[str], bool, int, int]:
     """One turn of the agent: the model's reply, with any tool calls it makes
     carried out first. Returns (spoken text, transcript notes, call ended,
     input tokens, output tokens). `desk` is the call's booking state, the same
@@ -293,6 +308,7 @@ def _agent_turn(client, definition, messages: list, tools: list, suite: Suite,
     stage reports (call_stage.py)."""
     desk = desk or BookingDesk()
     stage = stage or StageReports()
+    guards = guards or CallGuards(enabled=False)
     notes: list[str] = []
     spoken: list[str] = []
     in_tokens = out_tokens = 0
@@ -309,6 +325,7 @@ def _agent_turn(client, definition, messages: list, tools: list, suite: Suite,
         calls = message.tool_calls or []
         if message.content:
             spoken.append(message.content.strip())
+            guards.agent_spoke(" " + message.content)
         if not calls:
             messages.append({"role": "assistant", "content": message.content or ""})
             return " ".join(spoken), notes, False, in_tokens, out_tokens
@@ -332,8 +349,13 @@ def _agent_turn(client, definition, messages: list, tools: list, suite: Suite,
             if name == "lookup_customer":
                 db = records_for(suite)
                 number = str(args.get("mobile_number", ""))
-                context = db.get_user_context(number)
-                if context:
+                refusal = guards.lookup_refusal(number)
+                context = "" if refusal else db.get_user_context(number)
+                if refusal:
+                    result = refusal
+                    why = "a sensitive matter" if refusal.startswith("NOT LOOKED UP: this is a sensitive") else "the caller has not said this number"
+                    notes.append(f'[tool: lookup_customer("{number}") -> REFUSED, {why}]')
+                elif context:
                     result = LOOKUP_MATCH + context
                     # The live runtime re-issues the prompt with the record in it.
                     messages[0] = {"role": "system", "content": definition.build_instructions(context, db.owner_first_name(context))}
@@ -357,7 +379,19 @@ def _agent_turn(client, definition, messages: list, tools: list, suite: Suite,
             elif name == "end_call":
                 # The live tool refuses to hang up with a booking half done.
                 blocker = desk.end_call_blocker()
-                if blocker:
+                contact = None if blocker else guards.end_call_blocker()
+                blocker = blocker or contact
+                held = None if blocker else guards.end_call_refusal()
+                if held:
+                    # As on a call: refused without sending the model round again;
+                    # the caller's answer starts the next turn.
+                    notes.append("[tool: end_call() -> REFUSED, the agent had just asked a question]")
+                    messages.append({"role": "tool", "tool_call_id": call.id, "content": held})
+                    continue
+                if contact:
+                    result = contact
+                    notes.append("[tool: end_call() -> REFUSED, the caller has not said their number]")
+                elif blocker:
                     result = blocker
                     notes.append("[tool: end_call() -> REFUSED, the booking is not finished]")
                 else:
@@ -400,7 +434,7 @@ def simulate_case(case: dict, definition, suite: Suite, client=None) -> dict:
     client = client or _client()
     started = time.monotonic()
 
-    owner = ""
+    owner = context = ""
     if definition.customer_context == "preloaded":
         db = records_for(suite)
         context = db.get_user_context(str(case.get("simulated_customer", "")))
@@ -417,6 +451,7 @@ def simulate_case(case: dict, definition, suite: Suite, client=None) -> dict:
     ended = False
     desk = BookingDesk()
     stage = StageReports()
+    guards = CallGuards(enabled=definition.key in GUARDED_AGENTS, sensitive_marker=SENSITIVE_MARKERS.get(definition.key, ""))
     desk.agent_spoke(greeting)
 
     def agent_replies(caller_text: str) -> str:
@@ -424,20 +459,26 @@ def simulate_case(case: dict, definition, suite: Suite, client=None) -> dict:
         lines.append(f"USER: {caller_text}")
         messages.append({"role": "user", "content": caller_text})
         desk.caller_spoke(caller_text)
+        guards.caller_spoke(caller_text)
         spoken, notes, ended, in_tokens, out_tokens = _agent_turn(
-            client, definition, messages, tools, suite, desk, stage)
+            client, definition, messages, tools, suite, desk, stage, guards)
         desk.agent_spoke(spoken)
         in_total, out_total, turns = in_total + in_tokens, out_total + out_tokens, turns + 1
         lines.extend(f"  {note}" for note in notes)
         if spoken:
             lines.append(f"AARYA: {spoken}")
         if ended:
-            lines.append(f"AARYA: [end_call] {definition.goodbye_for(owner)}")
+            lines.append(END_CALL_MARK + definition.goodbye_for(owner))
         return spoken
 
+    unplayed = 0
     if case.get("turn_mode") == "scripted":
-        for line in case.get("customer_turns") or []:
+        script = case.get("customer_turns") or []
+        for index, line in enumerate(script):
             if ended:
+                # The case's later lines never reached the agent, so the
+                # result says nothing about what they test.
+                unplayed = len(script) - index
                 break
             agent_replies(str(line))
     else:
@@ -469,11 +510,74 @@ def simulate_case(case: dict, definition, suite: Suite, client=None) -> dict:
         "direction": definition.direction,
         "case_type": case.get("type"),
         "transcript": "\n".join(lines),
+        # The record the agent had before the call, which the transcript does not show.
+        "record": context,
+        "unplayed_lines": unplayed,
+        # False when the script or the turn limit ran out with the call still open.
+        "ended": ended,
         "turn_count": turns,
         "input_tokens": in_total,
         "output_tokens": out_total,
         "latency_ms": int((time.monotonic() - started) * 1000),
     }
+
+
+_LOOKUP = re.compile(r'\[tool: lookup_customer\("([^"]*)"\)')
+
+
+def unheard_lookups(transcript: str) -> list[str]:
+    """Numbers the agent looked up that the caller had not said before the
+    lookup. Checked by code: on 2026-12-15 the model looked up the example
+    number from the tool's description, and the grader did not notice."""
+    heard, unheard = "", []
+    for line in transcript.splitlines():
+        if line.startswith("USER:"):
+            heard += re.sub(r"\D", "", line) + " "
+        if "-> REFUSED" in line:
+            continue  # the tool would not look it up
+        for number in _LOOKUP.findall(line):
+            digits = re.sub(r"\D", "", number)[-10:]
+            if not digits or digits not in heard:
+                unheard.append(number)
+    return unheard
+
+
+def question_before_goodbye(transcript: str) -> str | None:
+    """The agent's line, when the call ended with end_call right after it asked
+    a question and before the caller said anything. Checked by code: the
+    grader failed calls where the caller had replied (2026-12-19)."""
+    last = ""
+    for line in transcript.splitlines():
+        if line.startswith(END_CALL_MARK):
+            return last if last.startswith("AARYA:") and last.rstrip().endswith("?") else None
+        if line.startswith(("AARYA:", "USER:")):
+            last = line
+    return None
+
+
+_UNSAID_NUMBER = UNSAID_NUMBER_WORDS
+
+
+def unspoken_contact_number(transcript: str) -> str | None:
+    """The caller's line, when they gave their number only as "my registered
+    number" and never said the digits before the call ended. In a sensitive HR
+    matter the agent may not look anyone up, so the HR partner would have no way
+    to reach them (2026-12-19)."""
+    pending = None
+    for line in transcript.splitlines():
+        if line.startswith(END_CALL_MARK):
+            break
+        if not line.startswith("USER:"):
+            continue
+        if len(re.sub(r"\D", "", line)) >= 10:
+            pending = None
+        elif _UNSAID_NUMBER.search(line):
+            pending = line
+    return pending
+
+
+# Rules the code checks in run_case; the grader never sees them.
+CODE_CHECKED = {"DEPARTMENT_END_CALL", "LOOKUP_UNHEARD_NUMBER", "HR_SENSITIVE_CONTACT"}
 
 
 def run_case(case: dict, definition, suite: Suite | None = None, client=None) -> dict:
@@ -487,12 +591,48 @@ def run_case(case: dict, definition, suite: Suite | None = None, client=None) ->
     # The conversation's client grades it too, unless grading has a provider of
     # its own (JUDGE_LLM_PROVIDER); then the grader makes its own client.
     same_provider = llm_provider.judge_provider() == llm_provider.provider()
-    verdict = rubric.judge_transcript(case, result["transcript"], client if same_provider else None)
+    in_scope = [r for r in dict.fromkeys([*(case.get("rules_in_scope") or []), *suite.always_rules])
+                if r not in CODE_CHECKED]
+    verdict = rubric.judge_transcript({**case, "rules_in_scope": in_scope}, result["transcript"],
+                                      client if same_provider else None, record=result["record"] or None)
+    overall = verdict["overall"]
+    violated = list(verdict.get("violated_rules", []))
+    reasons = list(verdict.get("rule_results", []))
+    unheard = unheard_lookups(result["transcript"])
+    if unheard:
+        overall = "FAIL" if overall != "ERROR" else overall
+        violated.append("LOOKUP_UNHEARD_NUMBER")
+        reasons.append({"rule": "LOOKUP_UNHEARD_NUMBER", "result": "FAIL",
+                        "reason": f"looked up {', '.join(unheard)}, which the caller had not said (checked by code)"})
+    asked = question_before_goodbye(result["transcript"])
+    still_open = result.get("ended") is False
+    if asked:
+        reason = f"ended the call right after asking: {asked[7:][-120:]} (checked by code)"
+    elif still_open:
+        # 2026-12-19: an open call was graded PASS, with this rule saying no
+        # question was left "when the call ended". Either the agent did not
+        # close, or the case's script ran out: both need a look.
+        reason = "the call was still open when the conversation ran out (checked by code)"
+    else:
+        reason = "no question was left hanging when the call ended (checked by code)"
+    reasons.append({"rule": "DEPARTMENT_END_CALL", "result": "FAIL" if asked or still_open else "PASS",
+                    "reason": reason})
+    if asked or still_open:
+        overall = "FAIL" if overall != "ERROR" else overall
+        violated.append("DEPARTMENT_END_CALL")
+    if "HR_SENSITIVE_CONTACT" in (case.get("rules_in_scope") or []):
+        unsaid = unspoken_contact_number(result["transcript"])
+        reasons.append({"rule": "HR_SENSITIVE_CONTACT", "result": "FAIL" if unsaid else "PASS",
+                        "reason": (f"the caller never said the number ({unsaid[6:][:100]}) and was not asked to (checked by code)"
+                                   if unsaid else "the caller said a number aloud, or gave none (checked by code)")})
+        if unsaid:
+            overall = "FAIL" if overall != "ERROR" else overall
+            violated.append("HR_SENSITIVE_CONTACT")
     return {
         **result,
-        "verdict": verdict["overall"],
-        "violated_rules": verdict.get("violated_rules", []),
-        "judge_reasoning": json.dumps(verdict.get("rule_results", [])),
+        "verdict": overall,
+        "violated_rules": violated,
+        "judge_reasoning": json.dumps(reasons),
     }
 
 
@@ -537,7 +677,11 @@ def main(argv: list[str] | None = None) -> int:
         for result in pool.map(lambda case: run_case(case, definition, client=client), jobs):
             results.append(result)
             violated = f"  violated={result['violated_rules']}" if result["violated_rules"] else ""
-            print(f"    {result['verdict']:5}  {result['case_id']}{violated}")
+            unplayed = (f"  ({result['unplayed_lines']} scripted line(s) never played: the call ended first)"
+                        if result.get("unplayed_lines") else "")
+            if result.get("ended") is False:
+                unplayed += "  (the call was still open when the conversation ran out)"
+            print(f"    {result['verdict']:5}  {result['case_id']}{violated}{unplayed}")
 
     RESULTS_DIR.mkdir(exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y%m%dT%H%M%S")
