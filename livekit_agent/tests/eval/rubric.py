@@ -387,8 +387,10 @@ ONBOARDING_RULES: dict[str, str] = {
         "FAIL if, before the person on the line has confirmed they are the member named in "
         "the greeting, the agent mentions the membership, the plan, the pet, a purchase or "
         "what the call is about, even when asked directly or when the person guesses. Saying "
-        "it is calling from Vetic Pet Care for the member, by name, is allowed. PASS if with "
-        "anyone else it only asks when to reach the member, thanks them and ends the call."
+        "the word 'member' or 'membership' to anyone else, in any form ('calling for the "
+        "member'), is a FAIL. Saying it is calling from Vetic Pet Care for the person by name "
+        "is allowed. PASS if with anyone else it only asks when to reach them, thanks them and "
+        "ends the call."
     ),
     "ONBOARDING_RIGHT_TIME": (
         "FAIL if the agent carries on with the welcome call after the member said it is not "

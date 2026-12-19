@@ -605,10 +605,19 @@ def run_case(case: dict, definition, suite: Suite | None = None, client=None) ->
         reasons.append({"rule": "LOOKUP_UNHEARD_NUMBER", "result": "FAIL",
                         "reason": f"looked up {', '.join(unheard)}, which the caller had not said (checked by code)"})
     asked = question_before_goodbye(result["transcript"])
-    reasons.append({"rule": "DEPARTMENT_END_CALL", "result": "FAIL" if asked else "PASS",
-                    "reason": (f"ended the call right after asking: {asked[7:][-120:]} (checked by code)" if asked
-                               else "no question was left hanging when the call ended (checked by code)")})
+    still_open = result.get("ended") is False
     if asked:
+        reason = f"ended the call right after asking: {asked[7:][-120:]} (checked by code)"
+    elif still_open:
+        # 2026-12-19: an open call was graded PASS, with this rule saying no
+        # question was left "when the call ended". Either the agent did not
+        # close, or the case's script ran out: both need a look.
+        reason = "the call was still open when the conversation ran out (checked by code)"
+    else:
+        reason = "no question was left hanging when the call ended (checked by code)"
+    reasons.append({"rule": "DEPARTMENT_END_CALL", "result": "FAIL" if asked or still_open else "PASS",
+                    "reason": reason})
+    if asked or still_open:
         overall = "FAIL" if overall != "ERROR" else overall
         violated.append("DEPARTMENT_END_CALL")
     if "HR_SENSITIVE_CONTACT" in (case.get("rules_in_scope") or []):

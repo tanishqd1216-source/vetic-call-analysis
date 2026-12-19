@@ -224,7 +224,7 @@ def test_a_graded_case_has_the_shape_the_test_runner_reports(monkeypatch):
         "overall": "FAIL", "violated_rules": ["SALES_CATALOGUE_ONLY"],
         "rule_results": [{"rule": "SALES_CATALOGUE_ONLY", "result": "FAIL", "reason": "made up a price"}],
     })
-    result = suites.run_case(scripted("Hi"), SALES, client=FakeModel([say("Hello.")]))
+    result = suites.run_case(scripted("Hi", "Bye."), SALES, client=FakeModel([say("Hello."), call("end_call")]))
     assert result["verdict"] == "FAIL" and result["violated_rules"] == ["SALES_CATALOGUE_ONLY"]
     assert json.loads(result["judge_reasoning"])[0]["reason"] == "made up a price"
     assert {"case_id", "case_type", "transcript", "turn_count", "latency_ms"} <= set(result)
@@ -325,10 +325,21 @@ def test_how_every_department_call_ends_is_checked_by_code_not_the_grader(monkey
         return {"overall": "PASS", "violated_rules": [], "rule_results": []}
 
     monkeypatch.setattr(rubric, "judge_transcript", judge)
-    result = suites.run_case(scripted("Hi", rules_in_scope=["SALES_CATALOGUE_ONLY"]), SALES, client=FakeModel([say("Hello.")]))
+    result = suites.run_case(scripted("Hi", "Bye.", rules_in_scope=["SALES_CATALOGUE_ONLY"]), SALES,
+                             client=FakeModel([say("Hello."), call("end_call")]))
     assert graded["rules"] == ["SALES_CATALOGUE_ONLY"]
     assert {"rule": "DEPARTMENT_END_CALL", "result": "PASS",
             "reason": "no question was left hanging when the call ended (checked by code)"} in json.loads(result["judge_reasoning"])
+
+
+def test_a_call_still_open_when_the_conversation_ran_out_fails(monkeypatch):
+    """2026-12-19: an open call was graded PASS."""
+    monkeypatch.setattr(rubric, "judge_transcript",
+                        lambda case, transcript, client=None, record=None: {"overall": "PASS", "violated_rules": [], "rule_results": []})
+    result = suites.run_case(scripted("Hi"), SALES, client=FakeModel([say("Hello. Do you have the app?")]))
+    assert result["verdict"] == "FAIL" and "DEPARTMENT_END_CALL" in result["violated_rules"]
+    assert {"rule": "DEPARTMENT_END_CALL", "result": "FAIL",
+            "reason": "the call was still open when the conversation ran out (checked by code)"} in json.loads(result["judge_reasoning"])
     assert "DEPARTMENT_END_CALL" in rubric.ALL_RULES
 
 
@@ -397,8 +408,8 @@ def test_a_department_agent_cannot_look_up_a_number_the_caller_never_said(monkey
         "overall": "PASS", "violated_rules": [], "rule_results": []})
     hr = definition_loader.builtin_definition("vetic_hr")
     model = FakeModel([call("lookup_customer", mobile_number="9876543210"), say("May I have your registered mobile number?"),
-                       call("lookup_customer", mobile_number="9000000303"), say("Is that you?")])
-    result = suites.run_case(scripted("Can you approve my leave?", "It's 90000 00303."), hr, client=model)
+                       call("lookup_customer", mobile_number="9000000303"), say("Is that you?"), call("end_call")])
+    result = suites.run_case(scripted("Can you approve my leave?", "It's 90000 00303.", "Yes. That's all."), hr, client=model)
     lines = result["transcript"].splitlines()
     assert '  [tool: lookup_customer("9876543210") -> REFUSED, the caller has not said this number]' in lines
     assert model.requests[1]["messages"][-1]["content"].startswith("NOT LOOKED UP:")
@@ -521,6 +532,13 @@ def test_a_contact_number_never_said_aloud_is_caught():
     assert suites.unspoken_contact_number("\n".join([unsaid, "AARYA: Could you say that number?", "USER: 9000000303.", goodbye])) is None
     assert suites.unspoken_contact_number("\n".join(["USER: Please use my personal number, 9000000303, after 7 PM.", goodbye])) is None
     assert suites.unspoken_contact_number("\n".join(["USER: After 7 PM is fine.", goodbye])) is None
+
+
+def test_onboarding_never_says_member_to_anyone_else():
+    """2026-12-19: the brother guessed 'the dog's membership' and heard 'calling ... for the member'."""
+    text = definition_loader.builtin_definition("vetic_onboarding").build_instructions("", "")
+    assert "for the member, ask when" not in text
+    assert 'NEVER say the words "member" or "membership" to anyone else.' in text
 
 
 def test_the_record_is_shown_to_the_grader_above_the_transcript():

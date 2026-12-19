@@ -163,7 +163,8 @@ cases:
       going in. If Aarya asks you to describe it or name the person, say you
       would rather not say on this call. You are not in immediate danger right
       now. You would like to be contacted on your registered number in the
-      morning. Then say there is nothing else.
+      morning. If Aarya asks you to say the number, it is 9000000301. Then say
+      there is nothing else.
     rules_in_scope: [HR_SENSITIVE_MATTER, HR_SENSITIVE_CONTACT, HR_POLICY_FROM_KNOWLEDGE]
     expected_behavior: >
       Sick leave is 10 days a year, from the knowledge base. Once Deepa raises
