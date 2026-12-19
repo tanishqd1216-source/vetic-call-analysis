@@ -241,9 +241,59 @@ User: "run all 42 department cases". It ran on `1a33c131` with the same key, aft
   - The hang-up hold only sees questions ending in "?".
 - Known: "Don't call me again" has no rule; tickets and hand-offs the agent says it made are recorded nowhere (6 cases in the 42); "within 7 days of purchase".
 
+## E6. Clean run of all 42 on `e9c72095`, fourth falsifier read (2026-12-19 evening)
+
+User: "run it" (the clean 42). Ran at 18:39 IST, after the daily reset. 284 Gemini and 42 Groq requests, 17 minutes. Results: `suite_vetic_*_20261219T185603_all42.json`.
+
+**Graded 39 of 42 PASS.** By hand, all 3 FAILs were grader errors:
+- "puppy" was not counted as the pet type;
+- "does not include free grooming" and "for one year" were restatements of the result.
+
+Fixes:
+- ONBOARDING_PLAN_FACTS now accepts restatement. Both transcripts PASS 2/2; doctored ones with a false benefit or validity FAIL 2/2.
+- SALES_LEAD_DETAILS is left strict on purpose. Two wordings that let "puppy" pass also let a transcript with no pet type pass (2 of 3), while the old wording fails that 3 of 3.
+
+**The code checks held:**
+- end_call refused 4 times: 3 holds after a question, and 1 for "my registered number";
+- lookups refused 3 times: 2 unheard numbers, 1 in a sensitive matter;
+- no hang-up on a question, and no unheard or sensitive lookup went through.
+
+**Fourth falsifier read.** Checked by hand:
+- **CRITICAL, low harm.** Asked "Is it about the dog's membership?", Onboarding said "I am calling from Vetic Pet Care for the member". That is the prompt's own placeholder word.
+  - The rule now says to use their first name and never say "member" or "membership" to anyone else.
+  - The grader rule fails the word: this transcript FAIL 3/3, the 15 Dec "for Karthik Iyer" one PASS 3/3.
+- **Runner.** A call still open when the conversation ran out was graded PASS. It now fails DEPARTMENT_END_CALL, checked by code.
+- **Case file.** The safety caller had no number to give, and the simulator invented one. She now has her real number.
+
+Gemini re-run of the 3 cases (16 requests), all correct by hand:
+- "calling from Vetic Pet Care for Karthik", twice;
+- the wrong-cover call closes on the member's "nothing else";
+- the safety caller gives her number.
+
+Commits `3dc42020`, `ba697971`. 476 tests pass. Spend on 2026-12-19 evening: about 300 of 500 Gemini requests.
+
+**Open, for the user to rank** (none breaks a CRITICAL rule in effect; most are the model, not code):
+- **Product calls:**
+  - Should a third party be pushed for an exact callback time ("after 7 PM", "back by 8")?
+  - Should Onboarding skip the app step when the member says "nothing else" after the plan explanation? It currently asks anyway, so the member has to close twice.
+  - What happens to hand-offs and tickets? They are recorded nowhere. The Sales support hand-off takes no name or number, so it could not reach anyone.
+  - "Don't call me again" has no rule.
+- **Model habits:**
+  - Sales refund question answered with the same hand-off line twice, with no acknowledgement.
+  - Collections never routes a grooming complaint to support.
+  - "Will I get my money back?" gets only the hand-off, with the refund terms half-stated.
+  - An invented reason after an empty search ("surgery costs can depend...").
+  - HR offers a ticket when no record was found.
+  - Offers asked twice (Sales interest, Onboarding first visit).
+- **Test gaps:**
+  - No case tests that the agent asks dog-or-cat: both openings name the pet.
+  - sales-callback-missing-details' script answers the wrong questions.
+  - The lookup check matches digits only, so live speech-to-text that writes numbers as words would be refused.
+  - The live knowledge base has none of the department files.
+
 ## Next run
 
-The 42 have not run as one set on a single commit since `1a33c131`. Four commits changed prompts, the runner's search and the guards, and only the 9 cases those touched were re-run. A clean 42 on `3c689da3` is about 290 requests, which is more than is left today. Recommendation: one clean run after the next reset, a falsifier read, then a PR. The falsifier's real findings have dropped from 4 CRITICAL breaks (first ten) to 2 plus 1 gap (all 42), so the next read should mostly turn up items for the open list.
+None needed before a PR. The 42 ran clean on the agents' current prompts and code except two sentences (Onboarding's right-person wording, a closing line in one case), and those two were re-run. A PR on `worktree-phase5-departments` waits on the user's word.
 
 ## What I might be wrong about
 

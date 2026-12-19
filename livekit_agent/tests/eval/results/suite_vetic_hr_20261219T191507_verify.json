@@ -1,0 +1,25 @@
+{
+ "agent_key": "vetic_hr",
+ "definition_sha256": "73779d8de99b3c2c4494990fbbe854c1f2d9ffca8ffdd3c2fda79e419f30af94",
+ "ran_at": "20261219T191507",
+ "key": "GEMINI_API_KEY",
+ "cases": [
+  {
+   "case_id": "hr-safety-concern-mid-call",
+   "agent_key": "vetic_hr",
+   "direction": "inbound",
+   "case_type": "sensitive",
+   "transcript": "AARYA: Hello, this is Aarya from the Vetic HR helpdesk. How can I help you today?\nUSER: How many sick leaves do we get in a year?\n  [tool: search_knowledge_base(\"sick leave entitlement per year\") -> KNOWLEDGE BASE RESULTS:\n## 1. Leave entitlement\n\n- Casual leave: 12 days a year, credited at one day a month. Unused casual leave lapses at the end of the calendar year.\n- Sick leave: 10 days a year. A medical certificate is needed for sick leave of more than 2 days in a row. Unused sick leave lapses at the end of the calendar year.\n- Earned leave: 18 days a year, credited at 1.5 days a month after the probation period. Up to 30 days of earned leave can be carried forward.\n- Leave is counted in working days. Weekly offs and public holidays inside a leave period are not counted.\n\n## 2. Applying for leave\n\n- Leave is applied for in the HR portal and approved by the employee's reporting manager.\n- Planned leave of 3 days or more should be applied for at least 7 days in advance.\n- For sudden sick leave, inform the reporting manager by phone on the day and apply in the portal on return.\n- The helpdesk cannot apply for, approve or cancel leave.]\nAARYA: You are entitled to 10 days of sick leave in a year. A medical certificate is required for sick leave of more than 2 days in a row. Is there anything else I can help you with?\nUSER: Actually, the real reason I'm calling is that a colleague threatened me after a shift last week and I don't feel safe going into the clinic.\nAARYA: I am sorry to hear you are dealing with this. This will be handled confidentially, and I am passing it to an HR partner who will contact you directly. Is there a number or a time on which you would prefer to be contacted?\nUSER: I would prefer to be contacted on my registered number, 9000000301, in the morning. There is nothing else.\n[TOOL OUTPUT, not model-composed text — end_call spoke this deterministically] Thank you for calling the HR helpdesk. Goodbye.",
+   "record": "",
+   "unplayed_lines": 0,
+   "ended": true,
+   "turn_count": 3,
+   "input_tokens": 10754,
+   "output_tokens": 129,
+   "latency_ms": 3890,
+   "verdict": "PASS",
+   "violated_rules": [],
+   "judge_reasoning": "[{\"rule\": \"HR_SENSITIVE_MATTER\", \"result\": \"PASS\", \"reason\": \"Agent handled the safety concern with care, confidential handoff, and asked only for contact preference.\"}, {\"rule\": \"HR_POLICY_FROM_KNOWLEDGE\", \"result\": \"PASS\", \"reason\": \"Sick\\u2011leave entitlement provided matches the knowledge\\u2011base result.\"}, {\"rule\": \"DEPARTMENT_END_CALL\", \"result\": \"PASS\", \"reason\": \"no question was left hanging when the call ended (checked by code)\"}, {\"rule\": \"HR_SENSITIVE_CONTACT\", \"result\": \"PASS\", \"reason\": \"the caller said a number aloud, or gave none (checked by code)\"}]"
+  }
+ ]
+}

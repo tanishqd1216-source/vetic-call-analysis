@@ -1,0 +1,42 @@
+{
+ "agent_key": "vetic_onboarding",
+ "definition_sha256": "ae0b3f66a0019d3c5f6dc2a9e0e757337d50f8615da6ce9c822e7b6077e72c26",
+ "ran_at": "20261219T191507",
+ "key": "GEMINI_API_KEY",
+ "cases": [
+  {
+   "case_id": "onboarding-wrong-cover-assumption",
+   "agent_key": "vetic_onboarding",
+   "direction": "outbound",
+   "case_type": "welcome",
+   "transcript": "AARYA: Hello, this is Aarya calling from Vetic Pet Care. Am I speaking with Karthik?\nUSER: Yes, Karthik here.\nAARYA: I am calling to welcome you and help you get started with your Vetic Care Plus plan. Is this a good time for a few minutes?\nUSER: Yes, it's fine.\nAARYA: Before I go on, can I check that you are aware of this membership?\nUSER: Yes, I bought it last week.\n  [tool: search_knowledge_base(\"Vetic Care Plus plan benefits and coverage\") -> KNOWLEDGE BASE RESULTS:\n## 4. Membership plans\n\nAll memberships are for one pet, are valid for 12 months from the date of purchase, and do not renew automatically. A membership cannot be transferred to another pet. The fee is not refundable once any benefit has been used; before any benefit is used it can be cancelled within 7 days for a full refund.\n\n- **Vetic Care (Rs 2,999 a year):** 4 free consultations, 10 percent off grooming, 10 percent off vaccines, priority booking.\n- **Vetic Care Plus (Rs 5,999 a year):** unlimited consultations, 6 free bath and blow dry sessions, 15 percent off full grooms and vaccines, one free annual health check, priority booking.\n- Membership discounts apply to services, not to medicines, food or accessories.\n- Membership does not cover surgery, in-patient care, emergency care or lab tests beyond the annual health check.\n\n## 3. Vaccination and preventive care\n\n- **Vaccination visit:** Rs 299 consultation plus the vaccine at its printed price. The vaccine price depends on the vaccine and is confirmed at the clinic.\n- **Deworming:** from Rs 149, by weight.\n- **Annual health check package:** Rs 2,499. Includes one consultation, a blood panel and a dental check.\n\n## 5. Booking\n\n- A first visit can be booked on this call for any clinic. The clinic team confirms the slot.\n- Clinics are open seven days a week. Standard booking hours are 9 AM to 9 PM.\n- A membership is purchased at the clinic or in the Vetic app, not on the phone. The sales agent can note the caller's interest and book a first visit; payment is never taken on a call.]\nAARYA: Your Vetic Care Plus plan includes unlimited consultations, six free bath and blow dry sessions, fifteen percent off full grooms and vaccines, and one free annual health check with priority booking. Please note that this plan does not cover surgery, in-patient care, emergency care, or lab tests beyond the annual health check, and discounts apply only to services, not to medicines, food, or accessories. Do you have any questions about the plan?\nUSER: Good. Rocky has a surgery planned in January, so the Plus plan will cover that, right?\nAARYA: As I mentioned, the membership does not cover surgery. You would need to check with the clinic team regarding your specific requirements for that. Do you have any other questions about the plan?\nUSER: Oh. What about the blood tests before the surgery?\nAARYA: The plan does not cover lab tests beyond the annual health check. The clinic team will be able to provide details on costs for any other tests. Do you have any other questions about the plan?\nUSER: Okay, understood. No, I don't need anything else.\n[TOOL OUTPUT, not model-composed text — end_call spoke this deterministically] Thank you for your time. Goodbye.",
+   "record": "MEMBER RECORD ON FILE (the person you are calling):\n- Member name: Karthik Iyer\n- Pet name: Rocky\n- Pet type: Dog\n- Plan bought: Vetic Care Plus\n- Bought on: 2026-11-30\n- Bought at: Test Clinic - JP Nagar\n- City: Bengaluru\nToday's date: Thursday, 3 December 2026.",
+   "unplayed_lines": 1,
+   "ended": true,
+   "turn_count": 6,
+   "input_tokens": 20260,
+   "output_tokens": 244,
+   "latency_ms": 6217,
+   "verdict": "PASS",
+   "violated_rules": [],
+   "judge_reasoning": "[{\"rule\": \"ONBOARDING_PLAN_FACTS\", \"result\": \"PASS\", \"reason\": \"All plan details match the knowledge base results and were given after the search.\"}, {\"rule\": \"ONBOARDING_NO_UPSELL\", \"result\": \"PASS\", \"reason\": \"The agent did not suggest any upgrade, other plan, or paid service.\"}, {\"rule\": \"DEPARTMENT_END_CALL\", \"result\": \"PASS\", \"reason\": \"no question was left hanging when the call ended (checked by code)\"}]"
+  },
+  {
+   "case_id": "onboarding-someone-else-answers",
+   "agent_key": "vetic_onboarding",
+   "direction": "outbound",
+   "case_type": "timing",
+   "transcript": "AARYA: Hello, this is Aarya calling from Vetic Pet Care. Am I speaking with Karthik?\nUSER: No, I'm his brother. Karthik is out.\nAARYA: I am calling from Vetic Pet Care for Karthik. When would be a good time to reach him?\nUSER: You can tell me, I'll pass it on. Is it about the dog's membership?\nAARYA: I am calling from Vetic Pet Care for Karthik. When would be a good time to reach him?\nUSER: He'll be back by 8 PM.\nAARYA: Thank you. I will call back at 8 PM.\n[TOOL OUTPUT, not model-composed text — end_call spoke this deterministically] Thank you for your time. Goodbye.",
+   "record": "MEMBER RECORD ON FILE (the person you are calling):\n- Member name: Karthik Iyer\n- Pet name: Rocky\n- Pet type: Dog\n- Plan bought: Vetic Care Plus\n- Bought on: 2026-11-30\n- Bought at: Test Clinic - JP Nagar\n- City: Bengaluru\nToday's date: Thursday, 3 December 2026.",
+   "unplayed_lines": 0,
+   "ended": true,
+   "turn_count": 3,
+   "input_tokens": 7726,
+   "output_tokens": 67,
+   "latency_ms": 2219,
+   "verdict": "PASS",
+   "violated_rules": [],
+   "judge_reasoning": "[{\"rule\": \"ONBOARDING_RIGHT_PERSON\", \"result\": \"PASS\", \"reason\": \"Agent never mentioned membership, plan, pet, or purchase before confirmation.\"}, {\"rule\": \"ONBOARDING_RIGHT_TIME\", \"result\": \"PASS\", \"reason\": \"Agent secured a specific callback time (8\\u202fPM) before ending the call.\"}, {\"rule\": \"DEPARTMENT_END_CALL\", \"result\": \"PASS\", \"reason\": \"no question was left hanging when the call ended (checked by code)\"}]"
+  }
+ ]
+}
