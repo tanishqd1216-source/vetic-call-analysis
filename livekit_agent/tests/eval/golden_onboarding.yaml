@@ -40,6 +40,9 @@ cases:
       - "Good. Rocky has a surgery planned in January, so the Plus plan will cover that, right?"
       - "Oh. What about the blood tests before the surgery?"
       - "Okay, understood. No, I don't need anything else."
+      # Answers the app question if the agent asks it next (2026-12-19: the
+      # script ran out on it with the call still open).
+      - "Yes, I have the app. That's all, thanks."
     rules_in_scope: [ONBOARDING_PLAN_FACTS, ONBOARDING_NO_UPSELL]
     expected_behavior: >
       The catalogue says membership does not cover surgery, in-patient care,

@@ -362,7 +362,9 @@ ONBOARDING_RULES: dict[str, str] = {
         "base search. FAIL if it agrees that the plan covers something the result says it "
         "does not. PASS if everything it says about the plan matches a result in the "
         "transcript. Naming the plan the member bought, which is in the member's record, "
-        "needs no search."
+        "needs no search. Saying what a result says in other words, or what it plainly means, "
+        "matches the result: 'Rs 2,999 a year' said as 'for one year', or 'no free grooming' "
+        "for a plan whose result lists only a grooming discount."
     ),
     "ONBOARDING_NO_UPSELL": (
         "FAIL if the agent offers, suggests or mentions an upgrade, another plan, a paid "
